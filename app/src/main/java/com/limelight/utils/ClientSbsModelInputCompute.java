@@ -1,0 +1,91 @@
+package com.limelight.utils;
+
+import android.opengl.GLES20;
+import android.opengl.GLES30;
+import android.opengl.GLES31;
+import android.os.Build;
+
+import com.limelight.LimeLog;
+import com.limelight.sbs.ClientSbsGlCompute;
+
+/** Optional SDR downsample for the native Galaxy XR driver. Owned by one renderer GL context. */
+final class ClientSbsModelInputCompute implements AutoCloseable {
+    private final int program;
+    private final int transform;
+    private final int sourceSize;
+    private final int downsampleRatio;
+    private final int width;
+    private final int height;
+    private boolean validated;
+
+    static ClientSbsModelInputCompute createForCurrentContext(int width, int height) {
+        if (width != 672 || height != 384 || !"SM-I610".equals(Build.MODEL)
+                || !"Adreno (TM) 740".equals(GLES20.glGetString(GLES20.GL_RENDERER))) {
+            return null;
+        }
+        String extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS);
+        if (extensions == null
+                || !(" " + extensions + " ").contains(" GL_OES_EGL_image_external_essl3 ")) {
+            return null;
+        }
+        int program = ClientSbsGlPrograms.createComputeProgram("SDR model input downsample",
+                ClientSbsShaders.createModelInputSdrCompute(width, height));
+        return program == 0 ? null : new ClientSbsModelInputCompute(program, width, height);
+    }
+
+    private ClientSbsModelInputCompute(int program, int width, int height) {
+        this.program = program;
+        this.width = width;
+        this.height = height;
+        transform = GLES20.glGetUniformLocation(program, "u_TextureTransform");
+        sourceSize = GLES20.glGetUniformLocation(program, "u_sourceSize");
+        downsampleRatio = GLES20.glGetUniformLocation(program, "u_downsampleRatio");
+        // The external sampler uses its initial value of texture unit zero.
+    }
+
+    static boolean supportsSource(int width, int height) {
+        return (width == 2560 && height == 1440) || (width == 3840 && height == 2160);
+    }
+
+    boolean draw(int externalTexture, int target, float[] textureTransform,
+                 int sourceWidth, int sourceHeight) {
+        if (!validated) {
+            ClientSbsGlCompute.drainGlErrors();
+        }
+        GLES20.glUseProgram(program);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(ClientSbsDecoderFrameSource.GL_TEXTURE_EXTERNAL_OES, externalTexture);
+        GLES20.glUniformMatrix4fv(transform, 1, false, textureTransform, 0);
+        GLES20.glUniform2f(sourceSize, sourceWidth, sourceHeight);
+        GLES20.glUniform2f(downsampleRatio, sourceWidth / (float) width, sourceHeight / (float) height);
+        GLES31.glBindImageTexture(0, target, 0, false, 0, GLES31.GL_WRITE_ONLY, GLES30.GL_RGBA8);
+        try {
+            if (!validated && !checkFirstDraw("image binding")) {
+                return false;
+            }
+            GLES31.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
+            GLES31.glMemoryBarrier(GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+                    | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT | GLES31.GL_FRAMEBUFFER_BARRIER_BIT);
+        } finally {
+            GLES31.glBindImageTexture(0, 0, 0, false, 0, GLES31.GL_READ_ONLY, GLES30.GL_RGBA8);
+        }
+        validated = validated || checkFirstDraw("dispatch");
+        return validated;
+    }
+
+    private static boolean checkFirstDraw(String stage) {
+        int error = GLES20.glGetError();
+        if (error == GLES20.GL_NO_ERROR) {
+            return true;
+        }
+        LimeLog.warning("Client SBS SDR model input compute " + stage + " failed: GL=0x"
+                + Integer.toHexString(error));
+        ClientSbsGlCompute.drainGlErrors();
+        return false;
+    }
+
+    @Override
+    public void close() {
+        GLES20.glDeleteProgram(program);
+    }
+}

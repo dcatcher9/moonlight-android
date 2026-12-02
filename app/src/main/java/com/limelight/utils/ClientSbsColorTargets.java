@@ -116,12 +116,20 @@ final class ClientSbsColorTargets {
 
     /** Allocates one clamped, linearly filtered 2D texture of {@code format}. */
     static int createTexture(int width, int height, Format format) {
+        return createTexture(width, height, format, false);
+    }
+
+    static int createTexture(int width, int height, Format format, boolean immutable) {
         int[] names = new int[1];
         GLES20.glGenTextures(1, names, 0);
         int textureId = names[0];
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId);
-        GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, format.internalFormat,
-                width, height, 0, format.format, format.type, null);
+        if (immutable) {
+            GLES30.glTexStorage2D(GLES20.GL_TEXTURE_2D, 1, format.internalFormat, width, height);
+        } else {
+            GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, format.internalFormat,
+                    width, height, 0, format.format, format.type, null);
+        }
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);

@@ -95,18 +95,6 @@ final class ClientSbsShaders {
         String effectiveRatio = directFullFrame
                 ? "  vec2 effectiveDownsampleRatio = u_downsampleRatio;"
                 : "  vec2 effectiveDownsampleRatio = u_downsampleRatio / contentSize;";
-        String sourceCellUv = directFullFrame
-                ? String.join("\n",
-                // GLSL ES 1.00 has no integer clamp overload, so clamp in float coordinates.
-                "  vec2 maxCell = max(u_sourceSize - vec2(1.0), vec2(0.0));",
-                "  vec2 boundedCell = clamp(vec2(sourceCell), vec2(0.0), maxCell);",
-                "  return (boundedCell + vec2(0.5)) / u_sourceSize;")
-                : String.join("\n",
-                // Reflection is piecewise affine. Resolve every discrete source cell before the
-                // decoder transform so a footprint crossing a padding fold remains exact.
-                "  vec2 sourceUv = (vec2(sourceCell) + vec2(0.5)) / u_sourceSize;",
-                "  return vec2(mirrorCoordinate(sourceUv.x),",
-                "      mirrorCoordinate(sourceUv.y));");
         String footprintBounds = directFullFrame
                 ? String.join("\n",
                 "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
@@ -132,8 +120,69 @@ final class ClientSbsShaders {
             aspectUniform,
             mirrorFunction,
             HDR_TO_SDR_FUNCTIONS,
+            modelInputSamplingFunctions(directFullFrame, true),
+            "void main() {",
+            sourceCoordinates,
+            effectiveRatio,
+            "  ivec2 targetPixel = ivec2(floor(gl_FragCoord.xy));",
+            footprintBounds,
+            "  vec3 color;",
+            "  if (effectiveDownsampleRatio.x < 1.0",
+            "      || effectiveDownsampleRatio.y < 1.0) {",
+            "    color = sampleModelColorBilinear(sourceUv);",
+            "  } else {",
+            "    color = sampleModelFootprint(sourceLo, sourceHi);",
+            "  }",
+            // Only RGB is packed, compared and retained; alpha carries nothing.
+            "  gl_FragColor = vec4(color, 1.0);",
+            "}");
+    }
+
+    /** Downsamples a full SDR frame with the fragment path's tap order and RGBA8 export. */
+    static String createModelInputSdrCompute(int width, int height) {
+        return String.join("\n",
+            "#version 310 es",
+            "#extension GL_OES_EGL_image_external_essl3 : require",
+            "precision highp float;",
+            "precision highp int;",
+            "layout(local_size_x=8, local_size_y=8) in;",
+            "const int MAX_AREA_SOURCE_CELLS = " + MODEL_INPUT_MAX_AREA_SOURCE_CELLS + ";",
+            "uniform highp samplerExternalOES u_Texture;",
+            "uniform mat4 u_TextureTransform;",
+            "uniform vec2 u_sourceSize;",
+            "uniform vec2 u_downsampleRatio;",
+            "layout(rgba8, binding=0) uniform writeonly highp image2D uTarget;",
+            modelInputSamplingFunctions(true, false),
+            "void main() {",
+            "  ivec2 targetPixel = ivec2(gl_GlobalInvocationID.xy);",
+            "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
+            "  vec2 sourceHi = vec2(targetPixel + ivec2(1)) * u_downsampleRatio;",
+            "  if (any(greaterThanEqual(targetPixel, ivec2(" + width + ", " + height + ")))) return;",
+            "  vec3 color = sampleModelFootprint(sourceLo, sourceHi);",
+            // Match the validated Adreno fragment export. Image-store conversion alone can
+            // differ by one code and change the Float16 model's depth field.
+            "  color.rg = unpackHalf2x16(packHalf2x16(color.rg));",
+            "  color.b = unpackHalf2x16(packHalf2x16(vec2(color.b, 0.0))).x;",
+            "  color = roundEven(clamp(color, 0.0, 1.0) * 255.0) / 255.0;",
+            "  imageStore(uTarget, targetPixel, vec4(color, 1.0));",
+            "}");
+    }
+
+    private static String modelInputSamplingFunctions(boolean directFullFrame, boolean fragment) {
+        String sourceCellUv = directFullFrame
+                ? String.join("\n",
+                // GLSL ES 1.00 has no integer clamp overload, so clamp in float coordinates.
+                "  vec2 maxCell = max(u_sourceSize - vec2(1.0), vec2(0.0));",
+                "  vec2 boundedCell = clamp(vec2(sourceCell), vec2(0.0), maxCell);",
+                "  return (boundedCell + vec2(0.5)) / u_sourceSize;")
+                : String.join("\n",
+                // Resolve every discrete source cell before the decoder transform at padding folds.
+                "  vec2 sourceUv = (vec2(sourceCell) + vec2(0.5)) / u_sourceSize;",
+                "  return vec2(mirrorCoordinate(sourceUv.x),",
+                "      mirrorCoordinate(sourceUv.y));");
+        return String.join("\n",
             "vec3 toModelColor(vec3 encoded) {",
-            "  if (u_isHdr) return tonemapHdr(encoded);",
+            fragment ? "  if (u_isHdr) return tonemapHdr(encoded);" : "",
             "  return encoded;",
             "}",
             "vec2 sourceCellUv(ivec2 sourceCell) {",
@@ -143,7 +192,8 @@ final class ClientSbsShaders {
             "  vec2 logicalUv = sourceCellUv(sourceCell);",
             "  vec2 transformedUv = (u_TextureTransform",
             "      * vec4(logicalUv, 0.0, 1.0)).xy;",
-            "  return toModelColor(texture2D(u_Texture, transformedUv).rgb);",
+            fragment ? "  return toModelColor(texture2D(u_Texture, transformedUv).rgb);"
+                    : "  return toModelColor(texture(u_Texture, transformedUv).rgb);",
             "}",
             "vec3 sampleModelColorBilinear(vec2 centerUv) {",
             "  vec2 sourcePosition = centerUv * u_sourceSize - vec2(0.5);",
@@ -178,21 +228,6 @@ final class ClientSbsShaders {
             "  float footprintArea = max((sourceHi.x - sourceLo.x)",
             "      * (sourceHi.y - sourceLo.y), 0.000001);",
             "  return weightedSum / footprintArea;",
-            "}",
-            "void main() {",
-            sourceCoordinates,
-            effectiveRatio,
-            "  ivec2 targetPixel = ivec2(floor(gl_FragCoord.xy));",
-            footprintBounds,
-            "  vec3 color;",
-            "  if (effectiveDownsampleRatio.x < 1.0",
-            "      || effectiveDownsampleRatio.y < 1.0) {",
-            "    color = sampleModelColorBilinear(sourceUv);",
-            "  } else {",
-            "    color = sampleModelFootprint(sourceLo, sourceHi);",
-            "  }",
-            // Only RGB is packed, compared and retained; alpha carries nothing.
-            "  gl_FragColor = vec4(color, 1.0);",
             "}");
     }
 

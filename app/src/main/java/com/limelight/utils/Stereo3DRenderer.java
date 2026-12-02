@@ -183,6 +183,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private volatile boolean hdrOutputCapable;
     private boolean hdrWindowCapable;
     private int modelInputProgram;
+    private ClientSbsModelInputCompute modelInputCompute;
     private int modelInputPackProgram;
     private int simple3dProgram;
     private QuadProgramBindings simpleProgramBindings;
@@ -1342,6 +1343,10 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 ShaderUtils.VERTEX_SHADER,
                 ClientSbsShaders.createModelInputFragment(
                         pipelineContract.usesDirectFullFrameResize()));
+        modelInputCompute = pipelineContract.usesDirectFullFrameResize()
+                && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)
+                ? ClientSbsModelInputCompute.createForCurrentContext(modelInputWidth, modelInputHeight)
+                : null;
         modelInputPackProgram = createComputeProgram("model-input pack",
                 ClientSbsShaders.createModelInputPackCompute(
                         modelInputWidth, modelInputHeight));
@@ -2024,6 +2029,26 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         }
     }
 
+    private void drawModelInput(int texture, int framebuffer) {
+        if (modelInputCompute != null && !hdrInput
+                && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            if (modelInputCompute.draw(frameSource.videoTextureId, texture,
+                    frameSource.videoTextureTransform, sourceWidth, sourceHeight)) {
+                return;
+            }
+            modelInputCompute.close();
+            modelInputCompute = null;
+        }
+
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer);
+        GLES20.glViewport(0, 0, modelInputWidth, modelInputHeight);
+        drawQuad(modelInputProgram);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES31.glMemoryBarrier(GLES31.GL_FRAMEBUFFER_BARRIER_BIT
+                | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT);
+    }
+
     /**
      * Renders the model input, publishes the near-reuse decision (packing LiteRT's Float32 input
      * here only when native lazy packing is unavailable), captures the matched color, and queues
@@ -2112,12 +2137,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         try {
             try {
                 int inputBufferId = engine.getInputBufferId(bufferSlot);
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, modelInputFramebuffer);
-                GLES20.glViewport(0, 0, modelInputWidth, modelInputHeight);
-                drawQuad(modelInputProgram);
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-                GLES31.glMemoryBarrier(GLES31.GL_FRAMEBUFFER_BARRIER_BIT
-                        | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT);
+                drawModelInput(modelInputTexture, modelInputFramebuffer);
 
                 if (nearReuseClassifier != null) {
                     try {
@@ -2802,7 +2822,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         // depth model, not part of the full-resolution presentation-color path.
         drainGlErrors();
         modelInputTextures[slot] = ClientSbsColorTargets.createTexture(
-                modelInputWidth, modelInputHeight, ClientSbsColorTargets.Format.RGBA8);
+                modelInputWidth, modelInputHeight, ClientSbsColorTargets.Format.RGBA8,
+                modelInputCompute != null);
         GLES20.glGenFramebuffers(1, modelInputFramebuffers, slot);
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, modelInputFramebuffers[slot]);
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,

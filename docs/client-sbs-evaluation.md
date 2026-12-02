@@ -2026,6 +2026,57 @@ The original headset APK and all 11 persistent data hashes were verified after b
 The generated shaders and device logs are in `optimization/oes-phase/` and
 `optimization/oes-phase-precision/` in the build tree.
 
+#### Tap accumulation and alternative downsample paths
+
+An offscreen control kept the stock source-cell taps and weights and summed them in 2 × 2
+groups. It changed only ten of 12.39 million RGB codes at 1440p and nine at 4K. In the last 4K
+frame, one of 774,144 RGB values changed by one code. Depth and parallax errors for that frame
+were 0.925% and 0.907% of their reference ranges. The stock-against-stock control above returned
+identical fields. The grouped sum therefore exceeds the geometry gate even with individual taps.
+
+The `RGBA32F` diagnostic readback showed that hardware pairing affected far more values than
+regrouping alone. On six sampled color frames, the largest unquantized color difference was
+0.75 code units. Selecting the stock path for pixels within a quarter-code of an 8-bit rounding
+boundary would reprocess 66–68% of the pixels and still miss some changed codes. The largest
+distance from a boundary among changed channels was 0.495 code units on the 1440p sample.
+
+Specializing the SDR tap, tightening the loop bounds for the fixture dimensions, and unrolling
+the stock horizontal loop all produced identical RGB, depth, and parallax. Their median timing
+differences were within 2.4% of stock.
+
+Direct compute with the same taps reduced the 4K SDR draw from 3.78 to 3.21 ms. A shared source
+tile took 19.20–19.77 ms at 4K, so the candidate uses direct sampling. The plain compute store
+changed 33,792 RGB codes across the 16-frame 4K clip. On six sampled frames, rounding the float
+readback reproduced every fragment code and all but three compute codes. The diagnostic
+fragment outputs were all representable as FP16, and all six frames had different float
+values at every changed code. This identifies an earlier precision difference than the final
+integer store. [GLSL ES 1.00 fragment output precision](https://registry.khronos.org/OpenGL/specs/es/2.0/GLSL_ES_Specification_1.00.pdf#page=67)
+
+Combining the FP16 conversion with explicit round-to-nearest-even before the compute image
+write gave exact RGB, depth, parallax and reuse parity. Either change on its own exceeded the
+geometry gate. The candidate matched the two original SDR clips and 144 additional frames of
+hardware-decoded AVC, limited- and full-range 8-bit HEVC, 10-bit SDR HEVC, and an affine crop.
+The new path uses the native Galaxy XR GLES driver for 1440p and 4K SDR full-frame capture into
+the 672 × 384 model grid. The packaged implementation repeated the 144-frame comparison with
+zero RGB, depth or parallax differences, matching all 138 reuse decisions and producing no
+invalid or collapsed fields. The median offscreen model-input times include command submission
+through GPU completion.
+
+| Hardware-decoded SDR fixture | Fragment → compute |
+| --- | ---: |
+| 1440p HEVC 8-bit limited range | 0.990 → 0.855 ms |
+| 1440p AVC 8-bit limited range | 0.975 → 0.856 ms |
+| 4K HEVC 8-bit limited range | 3.802 → 3.214 ms |
+| 4K HEVC 8-bit full range | 3.713 → 3.146 ms |
+| 4K HEVC 10-bit limited range | 9.476 → 9.063 ms |
+| 4K HEVC 8-bit with affine crop | 3.935 → 3.443 ms |
+
+All six packaged Galaxy XR tests passed. The original APK and all 11 persistent data hashes
+were verified after testing. The comparison measures the offscreen model-input stage.
+Probe sources and logs are under `optimization/oes-rounding/`, `optimization/oes-shared-samples/`,
+`optimization/oes-store-precision/`, `optimization/oes-compute-validation/` and
+`optimization/oes-compute-production/` in the build tree.
+
 ### Cold model staging, 2026-12-02
 
 On Galaxy XR, three samples per bucket and path used fresh staging destinations. XZ ran

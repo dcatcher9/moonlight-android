@@ -1,7 +1,9 @@
 package com.limelight.utils;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
+import static org.junit.Assume.assumeTrue;
 
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
@@ -15,6 +17,7 @@ import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLES30;
 import android.opengl.GLES31;
+import android.os.Build;
 import android.view.Surface;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -57,14 +60,27 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                 // fixture carries 8-bit codes; the HDR case exercises the actual PQ conversion
                 // branch and does not claim to validate a hardware 10-bit decoder.
                 boolean direct = size[2] >= size[3];
-                runModelInputCase(size[0], size[1], size[2], size[3], direct, false);
-                runModelInputCase(size[0], size[1], size[2], size[3], direct, true);
+                runModelInputCase(size[0], size[1], size[2], size[3], direct, false, null);
+                runModelInputCase(size[0], size[1], size[2], size[3], direct, true, null);
             }
         }
     }
 
+    @Test
+    public void galaxyXrSdrComputeMatchesFragmentRgba8() {
+        assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
+        try (EglFixture ignored = EglFixture.create();
+             ClientSbsModelInputCompute compute =
+                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT)) {
+            assertNotNull(compute);
+            runModelInputCase(WIDTH, HEIGHT, 2560, 1440, true, false, compute);
+            runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, false, compute);
+        }
+    }
+
     private static void runModelInputCase(int width, int height, int sourceWidth,
-                                          int sourceHeight, boolean direct, boolean hdr) {
+                                          int sourceHeight, boolean direct, boolean hdr,
+                                          ClientSbsModelInputCompute compute) {
         int[] textures = new int[3], fbos = new int[2];
         GLES20.glGenTextures(3, textures, 0);
         GLES20.glGenFramebuffers(2, fbos, 0);
@@ -101,8 +117,12 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
             for (int i = 0; i < 2; i++) {
                 GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[i + 1]);
                 textureParameters(GLES20.GL_TEXTURE_2D);
-                GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8,
-                        width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+                if (compute != null && i == 1) {
+                    GLES30.glTexStorage2D(GLES20.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height);
+                } else {
+                    GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8,
+                            width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+                }
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[i]);
                 GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,
                         GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, textures[i + 1], 0);
@@ -114,9 +134,13 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
             GLES20.glDisable(GLES20.GL_DITHER);
             GLES20.glDisable(GLES20.GL_DEPTH_TEST);
             GLES20.glDisable(GLES20.GL_SCISSOR_TEST);
-            for (int fbo : fbos) {
-                draw(program, textures[0], fbo, transform,
+            draw(program, textures[0], fbos[0], transform,
+                    width, height, sourceWidth, sourceHeight, hdr);
+            if (compute == null) {
+                draw(program, textures[0], fbos[1], transform,
                         width, height, sourceWidth, sourceHeight, hdr);
+            } else {
+                assertTrue(compute.draw(textures[0], textures[2], transform, sourceWidth, sourceHeight));
             }
             ByteBuffer first = readPixels(fbos[0], width, height);
             ByteBuffer second = readPixels(fbos[1], width, height);
@@ -128,7 +152,7 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                     minimum = Math.min(minimum, value);
                     maximum = Math.max(maximum, value);
                     if (first.get(offset + channel) != second.get(offset + channel)) {
-                        throw new AssertionError("Model RGB is not repeatable at " + x + "," + y
+                        throw new AssertionError("Model RGB differs at " + x + "," + y
                                 + " in " + width + "x" + height + " HDR=" + hdr);
                     }
                 }
