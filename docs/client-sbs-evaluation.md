@@ -1910,6 +1910,35 @@ Local evidence and experiment scripts are under `app/build/litert-ab-20261201/op
 profiles and ablations, and `classifier/` holds the dispatch test. The original headset APK was
 restored and verified by SHA-256.
 
+### ZipDepth follow-up experiments, 2026-12-01
+
+The follow-up compared the remaining renderer proposals on Galaxy XR using offscreen EGL.
+The compute probes used the current production shader sources as their controls. The timings
+include submission and GPU completion for the tested shader stages. Some off-head runs had
+large timing tails, so the comparisons use repeated medians. Visible stereo, renderer slot
+lifetime under streaming, and sustained thermals require a separate live run.
+
+| Experiment | Result |
+| --- | --- |
+| Persistent coherent decision buffer | Both modes read all 1,680 token-checked records correctly. Under synthetic post-fence rendering load, the persistent map and client wait took 158–168 µs median versus 43–49 µs for the existing map path. The client wait hit its 5 ms timeout 44 times in the loaded legs. Keep the existing read path. |
+| Packed RGBA8 history SSBO | Reduced history storage from 12 to 4 bytes per pixel. With `packUnorm4x8` and `unpackUnorm4x8`, the shader changed two of nine decision records per shape around the strong-delta boundary. Preserve the existing comparison semantics. |
+| Two RGBA8 history textures | The copy-free commit and retained texture sampling matched every decision and tile-evidence word over nine scenarios per shape. History commit medians fell from 0.15–0.21 ms to 0.04–0.07 ms. The probe supplied a separate, immutable reference texture. Renderer integration still needs to prove that capture, reuse, reset and teardown preserve its lifetime. |
+| Matched-color preprocessing | With a cropped and mirrored OES fixture, the 2D path took 7.73–7.77 ms versus 3.83–3.84 ms on 4K SDR. At 1080p it accelerated the HDR-to-SDR filtering stage, while some HDR inputs differed by up to six 8-bit color codes. The fixture used 8-bit Canvas inputs and tested both RGBA8 and RGB10_A2 presentation targets. |
+| Explicit `exp2(log2(x) * c)` for PQ and sRGB | Matched all sampled model-input RGBA8 values in all nine preprocessing scenarios. Timing gains varied between repeats. Keep `pow`. |
+| Parallel raw-field resolve | Kept bit-identical raw depth and matching readiness and fault counters over eight source-timed observations per shape. The largest profile component difference was `1.49e-8`. The parallel version reduced depth-pipeline median time in both `672 x 384` and `896 x 384` repeats. Results were inconclusive at `928 x 384`. |
+| Fuse raw resolve and profile publication | Storing raw validity separately preserved the writer's behavior through camera rejection and recovery. Serial fusion produced identical profile values. Parallel fusion kept the same tolerance as parallel resolve alone, with mixed timing gains relative to that version. |
+| Write raw depth during min/max | Early writes exposed nonzero raw depth on invalid and collapsed fields. An indirect clear restored the zero-field contract and parity, but was slower than the matched fused version with the gated writer at all three shapes. |
+| Two-pass shared-memory disparity | Output was bit-identical for twelve cases across the three shapes, including nonfinite samples and an unready profile. The two-pass version took 3.09–5.07 ms median versus 0.90–1.65 ms for the stock four passes. |
+| Symmetric mirror padding in the convex tail | CPU output matched the existing replicate-border sequence exactly. At `672 x 384`, LiteRT reported that its OpenCL delegate supports reflective mode only, split the graph into three partitions, and failed compilation under the full-delegation requirement. |
+| Four decoder projections plus the fused convex tail | Adding the tail slowed the projection-only graph by 0.34–0.52 ms on LiteRT 2.3.0 Low. Both graphs fully delegated and produced bit-identical depth across all six pairs. |
+
+The native probes, generated shaders, OES instrumentation results and raw logs are in
+`app/build/litert-ab-20261201/optimization/remaining/`. The model follow-up logs are under
+`optimization/projection/mirror/` and `optimization/projection/combo/` in the same build tree.
+The winning projection rewrite and
+the verified lazy classifier dispatch skip remain the only changes carried into code in this
+evaluation. The two-texture history and parallel resolve remain candidates for integration tests.
+
 ### Sustained production-model benchmark
 
 The smoke timings above use only four invocations per fixed-shape graph and predate the controlled
