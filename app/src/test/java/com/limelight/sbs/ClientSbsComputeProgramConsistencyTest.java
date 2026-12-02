@@ -87,7 +87,8 @@ public class ClientSbsComputeProgramConsistencyTest {
                         16, 16));
         programs.add(new Program("resolveRawProgram",
                 ClientSbsGpuDepthShaders.RESOLVE_RAW_FIELD)
-                .dispatch("resolve raw field", "1, 1, 1", 1, 1));
+                .dispatch("resolve raw field", "1, 1, 1",
+                        ClientSbsGpuDepthShaders.HISTOGRAM_BINS, 1));
         programs.add(new Program("writeRawDepthProgram",
                 ClientSbsGpuDepthShaders.writeRawDepth(false),
                 ClientSbsGpuDepthShaders.writeRawDepth(true))

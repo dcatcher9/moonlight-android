@@ -322,9 +322,10 @@ public class ClientSbsGpuDepthShadersTest {
         assertTrue(rawResolve.contains("uvec4 rawGroupMoments[]"));
         assertTrue(rawResolve.contains("uniform int uRawGroupCount"));
         assertTrue(rawResolve.contains(
-                "for (int group = 0; group < uRawGroupCount; ++group)"));
-        assertTrue(rawResolve.contains("uint rightCount = right.z"));
-        assertTrue(rawResolve.contains("currentRawM2 += rightM2 + delta * delta"));
+                "for (uint group = lane; group < uint(uRawGroupCount); group += BIN_COUNT)"));
+        assertTrue(rawResolve.contains("mergeMoments(moments, rawGroupMoments[group])"));
+        assertTrue(rawResolve.contains("prefixHistogram[lane] += prior"));
+        assertTrue(rawResolve.contains("if (lane != 0u) return;"));
         assertTrue(rawResolve.contains(
                 "sqrt(max(currentRawM2 / float(momentCount), 0.0))"));
         assertTrue(rawResolve.contains("v2Camera.z = float(rawValidCount)"));
