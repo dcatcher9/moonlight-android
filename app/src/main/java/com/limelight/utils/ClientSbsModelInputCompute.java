@@ -20,14 +20,18 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
     private final int groupsY;
     private boolean validated;
 
-    static ClientSbsModelInputCompute createForCurrentContext(int width, int height, boolean hdr) {
+    static boolean supportsCurrentContext(int width, int height) {
         if (width != 672 || height != 384 || !"SM-I610".equals(Build.MODEL)
                 || !"Adreno (TM) 740".equals(GLES20.glGetString(GLES20.GL_RENDERER))) {
-            return null;
+            return false;
         }
         String extensions = GLES20.glGetString(GLES20.GL_EXTENSIONS);
-        if (extensions == null
-                || !(" " + extensions + " ").contains(" GL_OES_EGL_image_external_essl3 ")) {
+        return extensions != null
+                && (" " + extensions + " ").contains(" GL_OES_EGL_image_external_essl3 ");
+    }
+
+    static ClientSbsModelInputCompute createForCurrentContext(int width, int height, boolean hdr) {
+        if (!supportsCurrentContext(width, height)) {
             return null;
         }
         int groupWidth = hdr ? 16 : 8;

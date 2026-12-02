@@ -1274,9 +1274,12 @@ The native Adreno driver on Galaxy XR can downsample full-frame 1440p and 4K SDR
 source-cell taps, overlap weights, and accumulation order. On HDR input, each source cell passes
 through PQ tone mapping before its weighted sum. The compute shader converts to FP16 and rounds
 to RGBA8 to match the fragment export. An image/texture barrier publishes the target before the
-reuse classifier or tensor pack reads it. The renderer compiles separate 8 × 8 SDR and 16 × 4 HDR
-programs and selects the current input mode. It uses the fragment path for reflected padding,
-other stream sizes, and compute setup or first-dispatch failure.
+reuse classifier or tensor pack reads it. A compatible EGL context allocates immutable RGBA8
+model input targets even if the stream starts at 1080p. The renderer compiles the separate 8 × 8
+SDR and 16 × 4 HDR programs when the stream first reaches an eligible size in that context, so a
+same-context resize can activate compute on the existing targets. It selects the current input mode
+and uses the fragment path for reflected padding, other stream sizes, and compute setup or
+first-dispatch failure.
 
 HDR presentation is negotiated and verified at runtime:
 

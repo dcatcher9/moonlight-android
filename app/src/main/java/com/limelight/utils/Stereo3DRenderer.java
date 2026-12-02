@@ -183,6 +183,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private volatile boolean hdrOutputCapable;
     private boolean hdrWindowCapable;
     private int modelInputProgram;
+    private boolean modelInputComputeCapable;
+    private boolean modelInputComputePreparationAttempted;
     private ClientSbsModelInputCompute modelInputSdrCompute;
     private ClientSbsModelInputCompute modelInputHdrCompute;
     private int modelInputPackProgram;
@@ -552,6 +554,10 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             gpuNearReuseClassifier = null;
         }
         gpuNearReuseResetPending = false;
+        modelInputComputeCapable = false;
+        modelInputComputePreparationAttempted = false;
+        modelInputSdrCompute = null;
+        modelInputHdrCompute = null;
         modelInputFramebuffers[0] = modelInputFramebuffers[1] = 0;
         modelInputTextures[0] = modelInputTextures[1] = 0;
         ClientSbsGpuTimer abandonedTimer = perf.gpuTimer;
@@ -801,6 +807,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 return false;
             }
 
+            prepareModelInputComputeIfNeeded();
             pendingLiveStreamResize = null;
             LimeLog.info("Client SBS live resize to " + resize.width + "x" + resize.height
                     + ", packed " + resize.packedWidth + "x" + resize.packedHeight
@@ -1344,12 +1351,9 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 ShaderUtils.VERTEX_SHADER,
                 ClientSbsShaders.createModelInputFragment(
                         pipelineContract.usesDirectFullFrameResize()));
-        boolean canUseModelInputCompute = pipelineContract.usesDirectFullFrameResize()
-                && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight);
-        modelInputSdrCompute = canUseModelInputCompute ? ClientSbsModelInputCompute.createForCurrentContext(
-                modelInputWidth, modelInputHeight, false) : null;
-        modelInputHdrCompute = canUseModelInputCompute ? ClientSbsModelInputCompute.createForCurrentContext(
-                modelInputWidth, modelInputHeight, true) : null;
+        modelInputComputeCapable = pipelineContract.usesDirectFullFrameResize()
+                && ClientSbsModelInputCompute.supportsCurrentContext(modelInputWidth, modelInputHeight);
+        prepareModelInputComputeIfNeeded();
         modelInputPackProgram = createComputeProgram("model-input pack",
                 ClientSbsShaders.createModelInputPackCompute(
                         modelInputWidth, modelInputHeight));
@@ -2826,13 +2830,27 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         }
     }
 
+    private void prepareModelInputComputeIfNeeded() {
+        if (!modelInputComputeCapable || modelInputComputePreparationAttempted
+                || !ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)) {
+            return;
+        }
+        modelInputComputePreparationAttempted = true;
+        modelInputSdrCompute = ClientSbsModelInputCompute.createForCurrentContext(
+                modelInputWidth, modelInputHeight, false);
+        modelInputHdrCompute = ClientSbsModelInputCompute.createForCurrentContext(
+                modelInputWidth, modelInputHeight, true);
+    }
+
     private boolean initializeModelInputTarget(int slot) {
         // This target intentionally stays RGBA8: it is the tonemapped SDR input to the selected
         // depth model, not part of the full-resolution presentation-color path.
+        // Image stores require immutable storage. Reserve it at context creation so a later
+        // live resize can enable compute without replacing the inference and reuse targets.
         drainGlErrors();
         modelInputTextures[slot] = ClientSbsColorTargets.createTexture(
                 modelInputWidth, modelInputHeight, ClientSbsColorTargets.Format.RGBA8,
-                modelInputSdrCompute != null || modelInputHdrCompute != null);
+                modelInputComputeCapable);
         GLES20.glGenFramebuffers(1, modelInputFramebuffers, slot);
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, modelInputFramebuffers[slot]);
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,

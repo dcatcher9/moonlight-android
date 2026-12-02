@@ -7,6 +7,7 @@ import android.opengl.EGL14;
 import android.opengl.EGLContext;
 import android.opengl.EGLDisplay;
 import android.opengl.GLES20;
+import android.opengl.GLES30;
 
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.ui.ClientSbsRenderSurface;
@@ -25,10 +26,81 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35)
 public final class Stereo3DRendererAsyncLifecycleTest {
+    @Test public void firstEligibleResizePreparesComputeOnExistingModelInputTextures()
+            throws Exception {
+        Stereo3DRenderer renderer = createRenderer(mock(ClientSbsRenderSurface.class));
+        ClientSbsModelInputCompute sdr = mock(ClientSbsModelInputCompute.class);
+        ClientSbsModelInputCompute hdr = mock(ClientSbsModelInputCompute.class);
+        CountDownLatch cleaned = new CountDownLatch(1);
+        AtomicInteger nextName = new AtomicInteger(1);
+        try (MockedStatic<EGL14> egl = mockStatic(EGL14.class);
+             MockedStatic<GLES20> gl = mockStatic(GLES20.class);
+             MockedStatic<GLES30> gl30 = mockStatic(GLES30.class);
+             MockedStatic<ClientSbsGlPrograms> programs = mockStatic(ClientSbsGlPrograms.class);
+             MockedStatic<ClientSbsModelInputCompute> compute =
+                     mockStatic(ClientSbsModelInputCompute.class)) {
+            egl.when(EGL14::eglGetCurrentContext).thenReturn(mock(EGLContext.class));
+            gl.when(() -> GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER))
+                    .thenReturn(GLES20.GL_FRAMEBUFFER_COMPLETE);
+            gl.when(() -> GLES20.glGenTextures(anyInt(), any(int[].class), anyInt()))
+                    .thenAnswer(call -> fillGlNames(nextName, call.getArgument(0),
+                            call.getArgument(1), call.getArgument(2)));
+            gl.when(() -> GLES20.glGenFramebuffers(anyInt(), any(int[].class), anyInt()))
+                    .thenAnswer(call -> fillGlNames(nextName, call.getArgument(0),
+                            call.getArgument(1), call.getArgument(2)));
+            compute.when(() -> ClientSbsModelInputCompute.supportsCurrentContext(672, 384))
+                    .thenReturn(true);
+            compute.when(() -> ClientSbsModelInputCompute.supportsSource(anyInt(), anyInt()))
+                    .thenCallRealMethod();
+            compute.when(() -> ClientSbsModelInputCompute.createForCurrentContext(672, 384, false))
+                    .thenReturn(sdr);
+            compute.when(() -> ClientSbsModelInputCompute.createForCurrentContext(672, 384, true))
+                    .thenReturn(hdr);
+
+            renderer.setOutputSizeOverride(3840, 1080);
+            renderer.onSurfaceCreated(null, null);
+            int[] modelTextures = ReflectionHelpers.getField(renderer, "modelInputTextures");
+            int[] originalTextures = modelTextures.clone();
+            assertTrue(originalTextures[0] != 0 && originalTextures[1] != 0);
+            assertNull(ReflectionHelpers.getField(renderer, "modelInputSdrCompute"));
+            assertNull(ReflectionHelpers.getField(renderer, "modelInputHdrCompute"));
+
+            renderer.setClientSbs(true);
+            assertTrue(renderer.prepareLiveStreamResize(2560, 1440, 5120, 1440));
+            assertTrue(ReflectionHelpers.callInstanceMethod(renderer, "applyPendingLiveStreamResize"));
+            assertSame(sdr, ReflectionHelpers.getField(renderer, "modelInputSdrCompute"));
+            assertSame(hdr, ReflectionHelpers.getField(renderer, "modelInputHdrCompute"));
+
+            assertTrue(renderer.prepareLiveStreamResize(3840, 2160, 7680, 2160));
+            assertTrue(ReflectionHelpers.callInstanceMethod(renderer, "applyPendingLiveStreamResize"));
+            assertTrue(renderer.prepareLiveStreamResize(1920, 1080, 3840, 1080));
+            assertTrue(ReflectionHelpers.callInstanceMethod(renderer, "applyPendingLiveStreamResize"));
+            assertArrayEquals(originalTextures, modelTextures);
+            gl30.verify(() -> GLES30.glTexStorage2D(GLES20.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8,
+                    672, 384), times(2));
+            compute.verify(() -> ClientSbsModelInputCompute.createForCurrentContext(672, 384, false));
+            compute.verify(() -> ClientSbsModelInputCompute.createForCurrentContext(672, 384, true));
+        } finally {
+            renderer.onSurfaceDestroyedAsync(Runnable::run, cleaned::countDown);
+            assertTrue(cleaned.await(5, TimeUnit.SECONDS));
+        }
+        assertNull(ReflectionHelpers.getField(renderer, "modelInputSdrCompute"));
+        assertNull(ReflectionHelpers.getField(renderer, "modelInputHdrCompute"));
+        verifyNoInteractions(sdr, hdr);
+    }
+
+    private static Void fillGlNames(AtomicInteger nextName, int count, int[] names, int offset) {
+        for (int i = 0; i < count; i++) {
+            names[offset + i] = nextName.getAndIncrement();
+        }
+        return null;
+    }
+
     @Test public void nativeCleanupQueuesOnlyFinishAndRequiresItsExactCurrentContext()
             throws Exception {
         ClientSbsRenderSurface surface = mock(ClientSbsRenderSurface.class);
