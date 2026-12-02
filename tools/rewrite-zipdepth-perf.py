@@ -61,6 +61,10 @@ def commute_projection(model, resize_index: int, projection_index: int) -> None:
     scratch, = map(int, resize.outputs)
     projected_input, weight, bias = map(int, projection.inputs)
     output, = map(int, projection.outputs)
+    require(all(op.outputs is None
+                or set(op.outputs).isdisjoint((image, projected_input, weight, bias))
+                for op in operators[resize_index + 1:projection_index]),
+            "An intervening operator produces a projection input")
     consumers = COMPAT.tensor_consumers(graph)
     require(projected_input == scratch and consumers.get(scratch) == [projection_index]
             and scratch not in graph.inputs and scratch not in graph.outputs

@@ -92,6 +92,14 @@ class RewriteZipDepthProjectionTest(unittest.TestCase):
         with self.assertRaisesRegex(TOOL.RewriteError, "private intermediate"):
             TOOL.commute_projection(model, 1, 2)
 
+    def test_rejects_crossing_an_intervening_projection_input_producer(self):
+        model = fixture()
+        intervening = S.OperatorT()
+        intervening.outputs = [4]
+        model.subgraphs[0].operators.insert(2, intervening)
+        with self.assertRaisesRegex(TOOL.RewriteError, "intervening operator"):
+            TOOL.commute_projection(model, 1, 3)
+
     def test_rejects_wrong_resize_geometry_and_nonlinear_projection(self):
         model = fixture()
         model.buffers[1].data = np.array([4, 5], dtype="<i4").view(np.uint8)
