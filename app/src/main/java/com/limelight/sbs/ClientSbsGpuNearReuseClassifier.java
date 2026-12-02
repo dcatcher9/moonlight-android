@@ -127,7 +127,8 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
      * <p>With lazy packing, classification reads RGB directly from the retained model texture and
      * does not write the tensor slot. Native must pack that exact texture for every INFER outcome,
      * including a failed or malformed decision read. The texture must remain unchanged until
-     * this transaction is committed or discarded.</p>
+     * this transaction is committed or discarded. A lazy frame for which the caller requests
+     * no reuse decision only starts the history transaction.</p>
      */
     public void processRendererOwnedAndPack(int modelInputTexture, int packedFloatSsbo,
                                              boolean nearIdenticalCandidate,
@@ -145,11 +146,18 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         }
         int decisionByteOffset = nearIdenticalDecisionByteOffsetForSlot(decisionSlot);
         validatePackedInputBuffer(packedFloatSsbo, decisionSlot);
+
+        frameTransaction.beginPendingFrame();
+        if (lazyInputPacking && !nearIdenticalCandidate) {
+            // Native infers from this texture and only reads decision records for candidates.
+            stagePendingInput(modelInputTexture, sourceFrameSequence, capturedAtNs);
+            return;
+        }
+
         boolean effectiveNearIdenticalCandidate = nearIdenticalCandidate
                 && frameTransaction.hasHistory();
         int decisionWordOffset = decisionByteOffset / Integer.BYTES;
 
-        frameTransaction.beginPendingFrame();
         boolean submitted = false;
         try {
             bindSsbo(OWNER_SSBO_BINDING, ownerBuffer);
@@ -195,9 +203,7 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
             // frame still identifies the exact failing dispatch; steady state checks once here.
             checkGlError("near-reuse pack/classify pipeline");
             validateDispatchesIndividually = false;
-            pendingModelInputTexture = modelInputTexture;
-            pendingFrameSequence = sourceFrameSequence;
-            pendingCapturedAtNs = capturedAtNs;
+            stagePendingInput(modelInputTexture, sourceFrameSequence, capturedAtNs);
             submitted = true;
         } finally {
             unbindRendererOwnedState();
@@ -382,6 +388,13 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         ByteBuffer zeros = ByteBuffer.allocateDirect(bytes);
         GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, buffer);
         GLES30.glBufferSubData(GLES31.GL_SHADER_STORAGE_BUFFER, 0, bytes, zeros);
+    }
+
+    private void stagePendingInput(int modelInputTexture, long sourceFrameSequence,
+                                   long capturedAtNs) {
+        pendingModelInputTexture = modelInputTexture;
+        pendingFrameSequence = sourceFrameSequence;
+        pendingCapturedAtNs = capturedAtNs;
     }
 
     private void clearPendingFrame() {

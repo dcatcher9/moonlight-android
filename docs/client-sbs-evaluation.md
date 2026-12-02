@@ -1873,6 +1873,16 @@ stock output range across the six input pairs. The real-frame LiteRT call-wall m
 | `896 x 384` | 11.11 ms | 9.77 ms |
 | `928 x 384` | 11.47 ms | 10.08 ms |
 
+Use [the guarded projection generator](../tools/rewrite-zipdepth-perf.py) with one extracted
+production model and its SHA-256 from `ClientSbsModelManifest.java`. It validates the CPU output
+and writes a loose candidate under `build/` or `temp/`. Pass `--final-only` to move just the
+last projection and `--input-rgb` once per additional Float32 NHWC input.
+
+```powershell
+& $ModelPython tools/rewrite-zipdepth-perf.py --source $Source `
+    --expected-source-sha256 $SourceSha --output build/zipdepth-perf/candidate.tflite
+```
+
 The fully fused convex upsampling tail was 0.33–0.56 ms slower across the three shapes. The
 `36→9→36` channel-layout changes around grouped softmax ran as two materialized OpenCL
 reshapes. They took 0.75 ms at `672 x 384` and 1.08 ms at `928 x 384` in repeated diagnostic
@@ -1890,8 +1900,10 @@ was used only for kernel attribution. The stock convex tail remains in productio
 A separate offscreen test skipped the two classifier dispatches when lazy packing was active
 and the renderer passed `nearIdenticalCandidate = false`. CPU submission saved 0.09–0.11 ms per
 eligible frame. Five device tests passed, including pending history commit, discard and
-invalidation. The model and renderer changes remain experimental. These isolated results cover
-neither live playback pacing nor sustained thermal performance.
+invalidation. The classifier now skips those dispatches on lazy non-candidate frames. The
+implementation passed the 19-test Galaxy XR gate for the classifier, input reuse, native GPU
+inference, depth processing, disparity conditioning and stereo rendering. The projection
+candidates still need live qualification for visible depth, pacing and thermals.
 
 Local evidence and experiment scripts are under `app/build/litert-ab-20261201/optimization/`.
 `projection/` holds the paired calls and depth snapshots, `convex-tail-profile/` holds the kernel

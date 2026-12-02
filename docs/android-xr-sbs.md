@@ -597,6 +597,10 @@ Scheduling is readiness-driven rather than timer-driven:
 - Java applies a negative-only owner-order check using the newest real-inference capture. It
   cannot authorize reuse or infer GPU owner validity from Java history presence. Native still
   authenticates a fresh decision for every candidate; an old token cannot authorize another input.
+- When packing is lazy and Java has ruled out a reuse decision, the classifier stages the
+  model-input history transaction without dispatching the pack/classify or decision shaders.
+  Native packs the fenced model texture for inference. The resulting depth still controls
+  whether the pending input becomes the next reuse owner.
 - The worker waits on the input fence and reads only a client-local, integrity-checked 32-byte
   decision record. Its final word classifies reuse, content rejection, invalid ownership, or
   invalid evidence without adding another map or synchronization point. Retired Exact tag 3 and

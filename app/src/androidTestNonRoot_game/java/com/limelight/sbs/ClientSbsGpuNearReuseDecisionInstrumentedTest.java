@@ -284,6 +284,52 @@ public final class ClientSbsGpuNearReuseDecisionInstrumentedTest {
         }
     }
 
+    @Test
+    public void lazyNonCandidateLeavesBuffersUntouchedAndKeepsHistoryTransaction() throws Exception {
+        try (EglFixture ignored = EglFixture.create();
+             ClientSbsGpuNearReuseClassifier classifier =
+                     new ClientSbsGpuNearReuseClassifier(WIDTH, HEIGHT)) {
+            int texture = createTexture(64);
+            int[] inputs = createInputBuffers();
+            int state = createProcessorStateBuffer();
+            try {
+                classifier.reset();
+                fillInputWithSentinel(inputs[0]);
+                classifier.processRendererOwnedAndPack(texture, inputs[0], false,
+                        1L, 0, 100L, 1_000_000_000L, true);
+                GLES20.glFinish();
+                for (int word = 0; word < ClientSbsNearIdenticalPolicy.DECISION_RECORD_BYTES
+                        / Integer.BYTES; word++) {
+                    assertEquals(0, readDecisionWord(classifier, 0, word));
+                }
+                assertInputSentinelUnchanged(inputs[0]);
+
+                classifier.commitAcceptedFrame(state);
+                assertOwner(classifier, true, 100L, 1_000_000_000L);
+                assertCommittedInput(classifier, 64);
+                processLazy(classifier, texture, inputs[1], 2L, 101L, 1_033_000_000L);
+                assertDecision(classifier, ClientSbsNearIdenticalPolicy.DECISION_REUSE_TAG,
+                        ClientSbsNearIdenticalPolicy.REASON_REUSE, 2L);
+                classifier.discardPendingFrame();
+
+                classifier.processRendererOwnedAndPack(texture, inputs[0], false,
+                        3L, 0, 102L, 1_066_000_000L, true);
+                classifier.discardPendingFrame();
+                assertOwner(classifier, true, 100L, 1_000_000_000L);
+
+                updateProcessorFrameState(state, 0);
+                classifier.processRendererOwnedAndPack(texture, inputs[0], false,
+                        4L, 0, 103L, 1_099_000_000L, true);
+                classifier.commitAcceptedFrame(state);
+                assertOwner(classifier, false, 100L, 1_000_000_000L);
+            } finally {
+                GLES20.glDeleteTextures(1, new int[] {texture}, 0);
+                GLES30.glDeleteBuffers(inputs.length, inputs, 0);
+                GLES30.glDeleteBuffers(1, new int[] {state}, 0);
+            }
+        }
+    }
+
     private static void processLazy(ClientSbsGpuNearReuseClassifier classifier, int texture,
                                     int inputBuffer, long token, long frame, long capturedAtNs) {
         classifier.processRendererOwnedAndPack(texture, inputBuffer,
