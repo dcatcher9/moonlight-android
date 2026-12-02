@@ -21,7 +21,8 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
     private boolean validated;
 
     static boolean supportsCurrentContext(int width, int height) {
-        if (width != 672 || height != 384 || !"SM-I610".equals(Build.MODEL)
+        if (height != 384 || (width != 672 && width != 896 && width != 928)
+                || !"SM-I610".equals(Build.MODEL)
                 || !"Adreno (TM) 740".equals(GLES20.glGetString(GLES20.GL_RENDERER))) {
             return false;
         }
@@ -56,8 +57,23 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
         // The external sampler uses its initial value of texture unit zero.
     }
 
-    static boolean supportsSource(int width, int height) {
-        return (width == 2560 && height == 1440) || (width == 3840 && height == 2160);
+    static boolean supportsSource(int width, int height, int modelWidth, int modelHeight) {
+        if (modelHeight != 384) {
+            return false;
+        }
+        // These source and model grid pairs were qualified together on the native driver.
+        switch (modelWidth) {
+            case 672:
+                return (width == 2560 && height == 1440)
+                        || (width == 2880 && height == 1620)
+                        || (width == 3840 && height == 2160);
+            case 896:
+                return width == 5120 && height == 2160;
+            case 928:
+                return (width == 3440 && height == 1440) || (width == 3840 && height == 1080);
+            default:
+                return false;
+        }
     }
 
     boolean draw(int externalTexture, int target, float[] textureTransform,

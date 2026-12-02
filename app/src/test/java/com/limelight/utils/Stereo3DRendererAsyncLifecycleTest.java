@@ -55,7 +55,8 @@ public final class Stereo3DRendererAsyncLifecycleTest {
                             call.getArgument(1), call.getArgument(2)));
             compute.when(() -> ClientSbsModelInputCompute.supportsCurrentContext(672, 384))
                     .thenReturn(true);
-            compute.when(() -> ClientSbsModelInputCompute.supportsSource(anyInt(), anyInt()))
+            compute.when(() -> ClientSbsModelInputCompute.supportsSource(
+                    anyInt(), anyInt(), anyInt(), anyInt()))
                     .thenCallRealMethod();
             compute.when(() -> ClientSbsModelInputCompute.createForCurrentContext(672, 384, false))
                     .thenReturn(sdr);

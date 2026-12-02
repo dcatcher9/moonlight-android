@@ -1269,8 +1269,16 @@ all OES samples so crop/orientation metadata is identical for the model input an
 The rectangular model input is always SDR and tonemaps PQ before ZipDepth inference. That does not
 require the full-resolution presentation path to become SDR.
 
-The native Adreno driver on Galaxy XR can downsample full-frame 1440p and 4K SDR or HDR into the
-672 × 384 model target with an OpenGL ES 3.1 compute shader. It shares the fragment shader's
+The native Adreno driver on Galaxy XR uses OpenGL ES 3.1 compute for these full-frame SDR or
+HDR model inputs:
+
+| Source resolution | Model input |
+| --- | --- |
+| 2560 × 1440, 2880 × 1620, 3840 × 2160 | 672 × 384 |
+| 5120 × 2160 | 896 × 384 |
+| 3440 × 1440, 3840 × 1080 | 928 × 384 |
+
+The compute shader shares the fragment shader's
 source-cell taps, overlap weights, and accumulation order. On HDR input, each source cell passes
 through PQ tone mapping before its weighted sum. The compute shader converts to FP16 and rounds
 to RGBA8 to match the fragment export. An image/texture barrier publishes the target before the

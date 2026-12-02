@@ -2040,7 +2040,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         boolean hdr = hdrInput;
         ClientSbsModelInputCompute compute = hdr ? modelInputHdrCompute : modelInputSdrCompute;
         if (compute != null
-                && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)) {
+                && ClientSbsModelInputCompute.supportsSource(
+                        sourceWidth, sourceHeight, modelInputWidth, modelInputHeight)) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             if (compute.draw(frameSource.videoTextureId, texture, frameSource.videoTextureTransform,
                     sourceWidth, sourceHeight)) {
@@ -2832,7 +2833,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
 
     private void prepareModelInputComputeIfNeeded() {
         if (!modelInputComputeCapable || modelInputComputePreparationAttempted
-                || !ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)) {
+                || !ClientSbsModelInputCompute.supportsSource(
+                        sourceWidth, sourceHeight, modelInputWidth, modelInputHeight)) {
             return;
         }
         modelInputComputePreparationAttempted = true;
