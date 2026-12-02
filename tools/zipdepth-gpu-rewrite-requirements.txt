@@ -1,3 +1,4 @@
 ai-edge-litert==2.2.0
 flatbuffers==25.12.19
 numpy==2.2.6
+zstandard==0.25.0

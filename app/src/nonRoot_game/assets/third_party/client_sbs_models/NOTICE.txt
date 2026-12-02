@@ -3,7 +3,7 @@ Client SBS model third-party notice
 This non-root Moonlight 3D APK contains converted and optimized ZipDepth
 TFLite depth models in:
 
-  client-sbs-zipdepth-models.tar.xz
+  client-sbs-zipdepth-models.tar.zst
 
 ZipDepth original base relative depth
 -------------------------------------

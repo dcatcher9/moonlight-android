@@ -30,10 +30,10 @@ android {
         resValues = true
     }
 
-    // The ZipDepth model-family asset is already a solid XZ stream. Store it directly in the APK
+    // The ZipDepth model-family asset is already a solid Zstandard stream. Store it in the APK
     // so AssetManager does not add a second compression layer before the selected graph is extracted.
     androidResources {
-        noCompress += ['xz']
+        noCompress += ['zst']
     }
 
     sourceSets {
@@ -195,7 +195,10 @@ android {
 
 dependencies {
     implementation 'org.apache.commons:commons-compress:1.28.0'
-    implementation 'org.tukaani:xz:1.12'
+    def zstdJniVersion = '1.6.0-1'
+    implementation "com.github.luben:zstd-jni:${zstdJniVersion}@aar"
+    // Host tests need the JAR's desktop JNI payload. The APK uses the Android AAR.
+    testRuntimeOnly "com.github.luben:zstd-jni:${zstdJniVersion}@jar"
     implementation 'org.bouncycastle:bcprov-jdk18on:1.86'
     implementation 'org.bouncycastle:bcpkix-jdk18on:1.86'
     implementation 'org.jcodec:jcodec:0.2.5'

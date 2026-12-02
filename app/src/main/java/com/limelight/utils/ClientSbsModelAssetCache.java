@@ -4,11 +4,11 @@ import android.content.Context;
 import android.content.res.AssetManager;
 import android.os.Process;
 
+import com.github.luben.zstd.ZstdInputStreamNoFinalizer;
 import com.limelight.LimeLog;
 
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
-import org.apache.commons.compress.compressors.xz.XZCompressorInputStream;
 
 import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
@@ -24,7 +24,7 @@ import java.util.HashSet;
 import java.util.Set;
 
 /**
- * JNI-free extraction and verification for Client SBS model assets.
+ * Extraction and verification for Client SBS model assets without initializing LiteRT.
  *
  * <p>Keeping this separate from {@link ClientSbsGpuInferenceEngine} lets stream construction stage
  * the immutable aspect graph on a background CPU thread without loading LiteRT, creating EGL
@@ -92,8 +92,7 @@ final class ClientSbsModelAssetCache {
                 } catch (IOException | RuntimeException | OutOfMemoryError error) {
                     // Normal and Host SBS remain independent. Authoritative Client SBS initialization
                     // reports its own failure if the user later requests the unavailable path.
-                    // XZ decoding allocates its dictionary in one array; a failed allocation on
-                    // this speculative thread must not take down the stream.
+                    // A failed staging allocation must not take down the stream.
                     LimeLog.info("Client SBS model asset pre-stage deferred: " + error);
                 }
             });
@@ -227,7 +226,7 @@ final class ClientSbsModelAssetCache {
         boolean targetFound = false;
         try (BufferedInputStream bufferedInput = new BufferedInputStream(
                      archiveInput, MODEL_IO_BUFFER_BYTES);
-             XZCompressorInputStream decompressed = new XZCompressorInputStream(bufferedInput);
+             ZstdInputStreamNoFinalizer decompressed = new ZstdInputStreamNoFinalizer(bufferedInput);
              TarArchiveInputStream archive = new TarArchiveInputStream(decompressed)) {
             TarArchiveEntry entry;
             while ((entry = archive.getNextEntry()) != null) {
@@ -237,6 +236,8 @@ final class ClientSbsModelAssetCache {
                     break;
                 }
             }
+        } catch (LinkageError error) {
+            throw new IOException("Unable to load the Client SBS Zstandard decoder", error);
         }
 
         if (!targetFound) {

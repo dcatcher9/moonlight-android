@@ -396,26 +396,25 @@ is aspect routing within one model family, not a user-selectable model choice.
 
 The XR distribution packages the three fixed-shape graphs in one standard solid family archive:
 
-- `app/src/nonRoot_game/assets/client-sbs-zipdepth-models.tar.xz`
+- `app/src/nonRoot_game/assets/client-sbs-zipdepth-models.tar.zst`
 
 The archive is a standard TAR containing complete `.tflite.model` files under the exact logical
-filenames in the table above. One XZ/LZMA2 stream compresses the complete TAR so the compressor can
+filenames in the table above. One Zstandard frame compresses the complete TAR so the compressor can
 exploit redundancy across the three static graphs. There is no base/delta encoding, XOR transform,
 custom model representation, or model reconstruction step. The Java manifest maps each graph to
 its TAR entry and records its expected SHA-256.
 
-The deterministic TAR/XZ is 11,149,420 bytes (10.63 MiB), SHA-256
-`0b737e7ff7d6717c9b376e2e6d195eb5ff4a54d49d862e3415f155d137c78558`. Android stores the
-already-compressed XZ asset directly rather than adding a second compression layer. Retired DA-V2,
+The deterministic TAR/Zstandard archive is 11,419,431 bytes (10.89 MiB), SHA-256
+`05c78f38206920b1a8e432c6c513f8f58a0c4523911b62b9457ac652db40f3ff`. Android stores the
+compressed asset directly. Retired DA-V2,
 MiDaS, and DepthART archives remain outside Android source sets under
 `tools/model-sources/retired-client-sbs-archives/`; they are not packaged in any APK.
 
 As soon as the stream's renderer chooses its immutable aspect contract, a low-priority background
-thread begins a CPU-only pre-stage: it scans the ZipDepth TAR/XZ stream, writes only that complete
-TAR entry under `code_cache/client-sbs-model-assets`, and verifies its SHA-256. This helper is
-separate from the native engine and loads no JNI/LiteRT library, creates no EGL context, and submits
-no GPU work. Failure is nonfatal so Normal and Host SBS keep their direct paths available even when
-Client SBS initialization fails. Speculative staging does not prune a
+thread uses the Zstandard JNI decoder to scan the TAR stream, writes only that complete TAR entry
+under `code_cache/client-sbs-model-assets`, and verifies its SHA-256. Staging runs without loading
+LiteRT, creating an EGL context, or submitting GPU work. A staging failure leaves Normal and
+Host SBS available. Speculative staging does not prune a
 different aspect bucket. UI-side admission and request deduplication use a separate short lock;
 they never acquire the cache-integrity lock held through extraction, hashing, and publication.
 Authoritative first-use initialization takes that worker-side cache lock,
@@ -426,7 +425,7 @@ delete A merely because another bucket was selected. Each current file is 12,345
 three occupy 37,037,304 bytes (35.3 MiB). Retention is a filename/manifest whitelist, not permission
 to trust unverified content: existing digest validation and atomic publication still apply.
 Later authoritative reuse avoids repeating an already completed digest check.
-XZ decompression is sequential: selecting a later TAR entry on a cold cache must
+Zstandard decompression is sequential: selecting a later TAR entry on a cold cache must
 decompress the preceding stream even though those earlier files are not materialized. The verified
 cache avoids that work on later use.
 
@@ -1742,7 +1741,7 @@ For every mode/surface change, test:
   explicit Movie settings and later defaults resets must survive without repeated migration.
 - 2D, Host AI, Game and Movie remain direct and work when Client SBS initialization fails.
 - Test all three original-Base ZipDepth aspect graphs from
-  `client-sbs-zipdepth-models.tar.xz` on Galaxy XR. Every graph must report
+  `client-sbs-zipdepth-models.tar.zst` on Galaxy XR. Every graph must report
   `LITERT_OPENCL_FP16_GL_IO`. The smoke test enforces
   `LiteRtCompiledModelIsFullyAccelerated() == true`; confirm exactly one OpenCL partition from the
   accompanying LiteRT delegate log, together with OpenCL/OpenGL interoperability, the expected

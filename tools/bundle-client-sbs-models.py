@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Bundle the ZipDepth Client SBS graphs into one deterministic solid tar.xz file.
+"""Bundle the ZipDepth Client SBS graphs into one deterministic solid tar.zst file.
 
-The family is one ordinary USTAR stream compressed as a single XZ/LZMA2 stream.
-Consequently, the 64 MiB preset-9 dictionary can reuse data across complete graphs.
+The family is one ordinary USTAR stream compressed as a single Zstandard frame.
+A 64 MiB window and long-distance matching reuse data across complete graphs.
 There is no custom manifest, delta encoding, or cross-model reconstruction format.
 """
 
@@ -15,13 +15,13 @@ from pathlib import Path
 import tarfile
 import tempfile
 
+import zstandard
 
-ZIPDEPTH_ARCHIVE_FILENAME = "client-sbs-zipdepth-models.tar.xz"
+
+ZIPDEPTH_ARCHIVE_FILENAME = "client-sbs-zipdepth-models.tar.zst"
 COPY_CHUNK_BYTES = 1024 * 1024
-XZ_PRESET = 9
-# The LZMA2 dictionary size that liblzma selects for XZ_PRESET. It is reported, and the test
-# reads it back from the produced stream; only the preset is passed to the compressor.
-XZ_DICTIONARY_BYTES = 64 * 1024 * 1024
+ZSTD_LEVEL = 15
+ZSTD_WINDOW_LOG = 26
 
 # Tuple order defines the USTAR entry order.
 ZIPDEPTH_MODELS = (
@@ -93,18 +93,22 @@ def _validate_paths(
 
 
 def _write_archive(archive_path: Path, model_paths: dict[str, Path]) -> None:
-    # One tar stream is compressed by one XZ stream, making this a standard solid archive.
-    # liblzma preset 9 uses LZMA2 with a 64 MiB dictionary.
-    with tarfile.open(
-        archive_path,
-        mode="w:xz",
-        format=tarfile.USTAR_FORMAT,
-        preset=XZ_PRESET,
-    ) as archive:
-        for name in ZIPDEPTH_MODELS:
-            model_path = model_paths[name]
-            with model_path.open("rb") as source:
-                archive.addfile(_tar_info(name, model_path.stat().st_size), source)
+    # Stage the USTAR stream so its exact padded size is available before compression.
+    with tempfile.TemporaryFile() as tar_stream:
+        with tarfile.open(fileobj=tar_stream, mode="w", format=tarfile.USTAR_FORMAT) as archive:
+            for name in ZIPDEPTH_MODELS:
+                model_path = model_paths[name]
+                with model_path.open("rb") as source:
+                    archive.addfile(_tar_info(name, model_path.stat().st_size), source)
+        size = tar_stream.tell()
+        tar_stream.seek(0)
+        params = zstandard.ZstdCompressionParameters.from_level(
+            ZSTD_LEVEL, source_size=size, window_log=ZSTD_WINDOW_LOG, enable_ldm=True
+        )
+        with archive_path.open("wb") as output:
+            zstandard.ZstdCompressor(compression_params=params).copy_stream(
+                tar_stream, output, size=size
+            )
 
 
 def bundle_models(
@@ -152,7 +156,7 @@ def parse_args() -> argparse.Namespace:
         "--output-dir",
         required=True,
         type=Path,
-        help="directory that will receive the solid ZipDepth model-family tar.xz archive",
+        help="directory that will receive the solid ZipDepth model-family tar.zst archive",
     )
     return parser.parse_args()
 
@@ -164,8 +168,8 @@ def main() -> None:
     print(
         f"Wrote {archive_path} ({archive_path.stat().st_size} bytes, "
         f"sha256={_sha256(archive_path)}, {len(models)} complete models, "
-        f"solid XZ preset {XZ_PRESET}, whose liblzma dictionary is "
-        f"{XZ_DICTIONARY_BYTES // (1024 * 1024)} MiB)"
+        f"solid Zstandard level {ZSTD_LEVEL}, long-distance matching, "
+        f"{1 << (ZSTD_WINDOW_LOG - 20)} MiB window limit)"
     )
 
 

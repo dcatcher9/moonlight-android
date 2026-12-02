@@ -1,9 +1,11 @@
 package com.limelight.utils;
 
 import static org.junit.Assert.assertArrayEquals;
+
+import com.github.luben.zstd.ZstdOutputStreamNoFinalizer;
+
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
-import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream;
 import org.junit.Test;
 
 import java.io.ByteArrayInputStream;
@@ -47,7 +49,7 @@ public class ClientSbsModelArchiveTest {
     private static byte[] createArchive(LinkedHashMap<String, byte[]> entries)
             throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (XZCompressorOutputStream compressed = new XZCompressorOutputStream(bytes);
+        try (ZstdOutputStreamNoFinalizer compressed = new ZstdOutputStreamNoFinalizer(bytes);
              TarArchiveOutputStream archive = new TarArchiveOutputStream(compressed)) {
             for (Map.Entry<String, byte[]> entry : entries.entrySet()) {
                 TarArchiveEntry archiveEntry = new TarArchiveEntry(entry.getKey());

@@ -127,7 +127,7 @@ public class ClientSbsModelManifestTest {
                                                int width,
                                                int height) {
         assertEquals(id, manifest.getId());
-        assertEquals("client-sbs-zipdepth-models.tar.xz",
+        assertEquals("client-sbs-zipdepth-models.tar.zst",
                 manifest.getModelArchiveAssetName());
         assertEquals(assetName, manifest.getAssetName());
         assertEquals(assetSha256, manifest.getAssetSha256());

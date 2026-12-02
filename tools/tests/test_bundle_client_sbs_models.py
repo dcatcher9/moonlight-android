@@ -1,15 +1,17 @@
 #!/usr/bin/env python3
-"""Tests for the deterministic solid Client SBS model-family tar.xz builder."""
+"""Tests for the deterministic solid Client SBS model-family tar.zst builder."""
 
 from __future__ import annotations
 
 import hashlib
 import importlib.util
-import lzma
+import io
 from pathlib import Path
 import tarfile
 import tempfile
 import unittest
+
+import zstandard
 
 
 SCRIPT_PATH = Path(__file__).resolve().parents[1] / "bundle-client-sbs-models.py"
@@ -62,8 +64,8 @@ class BundleClientSbsModelsTest(unittest.TestCase):
             first_metadata = TOOL.bundle_models(input_directory, first_output)
             second_metadata = TOOL.bundle_models(input_directory, second_output)
 
-            self.assertEqual(9, TOOL.XZ_PRESET)
-            self.assertEqual(64 * 1024 * 1024, TOOL.XZ_DICTIONARY_BYTES)
+            self.assertEqual(15, TOOL.ZSTD_LEVEL)
+            self.assertEqual(26, TOOL.ZSTD_WINDOW_LOG)
             self.assertEqual(first_metadata, second_metadata)
             model_names = TOOL.ZIPDEPTH_MODELS
             first_archive = first_output / TOOL.ZIPDEPTH_ARCHIVE_FILENAME
@@ -71,29 +73,20 @@ class BundleClientSbsModelsTest(unittest.TestCase):
             archive_bytes = first_archive.read_bytes()
             self.assertEqual(archive_bytes, second_archive.read_bytes())
 
-            # The reported dictionary size is the one the preset wrote into the stream: after
-            # the 12-byte stream header, a block header with no optional sizes holds its size
-            # byte, flags, the LZMA2 filter id, a one-byte property size, and that property.
-            self.assertEqual(0x00, archive_bytes[13])
-            self.assertEqual(0x21, archive_bytes[14])
-            self.assertEqual(0x01, archive_bytes[15])
-            dictionary_bits = archive_bytes[16]
-            self.assertEqual(
-                TOOL.XZ_DICTIONARY_BYTES,
-                (2 | (dictionary_bits & 1)) << (dictionary_bits // 2 + 11),
-            )
-
-            # A single XZ stream wraps the complete multi-entry tar stream. This is the
+            # A single Zstandard frame wraps the complete multi-entry tar stream. This is the
             # standard solid-archive property that permits cross-model dictionary matches.
-            decompressor = lzma.LZMADecompressor(format=lzma.FORMAT_XZ)
+            frame = zstandard.get_frame_parameters(archive_bytes)
+            self.assertLessEqual(frame.window_size, 1 << TOOL.ZSTD_WINDOW_LOG)
+            decompressor = zstandard.ZstdDecompressor().decompressobj()
             uncompressed_tar = decompressor.decompress(archive_bytes)
             self.assertTrue(decompressor.eof)
             self.assertEqual(b"", decompressor.unused_data)
+            self.assertEqual(len(uncompressed_tar), frame.content_size)
             self.assertGreater(len(uncompressed_tar), sum(map(len, (
                 FIXTURES[name] for name in model_names
             ))))
 
-            with tarfile.open(first_archive, mode="r:xz") as archive:
+            with tarfile.open(fileobj=io.BytesIO(uncompressed_tar), mode="r:") as archive:
                 members = archive.getmembers()
                 self.assertEqual(list(model_names), [member.name for member in members])
                 for member in members:
@@ -129,9 +122,9 @@ class BundleClientSbsModelsTest(unittest.TestCase):
                 [TOOL.ZIPDEPTH_ARCHIVE_FILENAME],
                 [path.name for path in output_directory.iterdir()],
             )
-            with tarfile.open(
-                output_directory / TOOL.ZIPDEPTH_ARCHIVE_FILENAME, mode="r:xz"
-            ) as archive:
+            compressed = (output_directory / TOOL.ZIPDEPTH_ARCHIVE_FILENAME).read_bytes()
+            uncompressed = zstandard.ZstdDecompressor().decompress(compressed)
+            with tarfile.open(fileobj=io.BytesIO(uncompressed), mode="r:") as archive:
                 self.assertEqual(list(TOOL.ZIPDEPTH_MODELS), archive.getnames())
 
     def test_retired_candidate_archives_remain_preserved_outside_android_assets(self) -> None:
@@ -146,7 +139,7 @@ class BundleClientSbsModelsTest(unittest.TestCase):
 
     def test_zipdepth_family_uses_original_base_short_384_static_buckets(self) -> None:
         self.assertEqual(
-            "client-sbs-zipdepth-models.tar.xz",
+            "client-sbs-zipdepth-models.tar.zst",
             TOOL.ZIPDEPTH_ARCHIVE_FILENAME,
         )
         self.assertEqual(

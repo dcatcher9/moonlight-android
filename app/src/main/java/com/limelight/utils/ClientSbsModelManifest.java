@@ -43,7 +43,7 @@ final class ClientSbsModelManifest {
 
     static final String ZIPDEPTH_BASE_FP16_ID = "zipdepth-base-fp16";
     private static final String ZIPDEPTH_BASE_MODEL_ARCHIVE_ASSET =
-            "client-sbs-zipdepth-models.tar.xz";
+            "client-sbs-zipdepth-models.tar.zst";
     private static final String ZIPDEPTH_BASE_STATIC_16_9_ASSET =
             "zipdepth-base-static-672x384-fp16weights.tflite.model";
     private static final String ZIPDEPTH_BASE_STATIC_16_9_SHA256 =
@@ -146,7 +146,7 @@ final class ClientSbsModelManifest {
             GpuExecutionPolicy gpuExecutionPolicy) {
         ClientSbsModelManifest manifest = new ClientSbsModelManifest(
                 id,
-                "external-checkpoint-models.tar.xz",
+                "external-checkpoint-models.tar.zst",
                 "external-checkpoint.tflite",
                 assetSha256,
                 new TensorSpec("rgb_nhwc", inputShape),

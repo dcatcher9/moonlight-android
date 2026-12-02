@@ -1146,32 +1146,29 @@ dequantizations); MiDaS contains 234 (138 plus 96). MiDaS CPU correlations were 
 and 0.999609 for 16:9, 21:9, and 32:9 respectively. Historical complete-acceleration validation
 applied to the full formerly packaged graphs, not only to their pre-storage cores.
 
-The supported XR distribution stores only the ZipDepth family in a standard solid TAR/XZ asset:
+The supported XR distribution stores only the ZipDepth family in a solid TAR/Zstandard asset.
 
-- `app/src/nonRoot_game/assets/client-sbs-zipdepth-models.tar.xz` contains the three complete
+- `app/src/nonRoot_game/assets/client-sbs-zipdepth-models.tar.zst` contains the three complete
   original-Base ZipDepth graphs.
 
 Every `.tflite.model` is a complete standard TAR entry using the exact logical filename in the
-contract table. A single XZ/LZMA2 stream compresses the complete TAR, allowing ordinary solid
+contract table. A single Zstandard frame compresses the complete TAR, allowing solid
 compression to exploit the graphs' cross-file similarity. There are no base entries, deltas, XOR
 transforms, custom model representations, or reconstructed model bytes. The Java manifest records
 each graph's TAR entry and expected SHA-256.
 
-The deterministic ZipDepth TAR/XZ is 11,149,420 bytes (10.63 MiB), SHA-256
-`0b737e7ff7d6717c9b376e2e6d195eb5ff4a54d49d862e3415f155d137c78558`, and is stored directly
-because a second APK compression layer would not help. The three retired archives total 85,369,400
-bytes (81.41 MiB) and remain under `tools/model-sources/retired-client-sbs-archives/`; Gradle does
-not package that directory. Measure total APK size from the current build output rather than
-treating a debug APK byte count as a stable model-package property.
+The deterministic ZipDepth archive is 11,419,431 bytes (10.89 MiB) and is stored directly in the APK.
+The three retired archives total 85,369,400 bytes (81.41 MiB) and remain under
+`tools/model-sources/retired-client-sbs-archives/`, outside Gradle's Android source sets.
+Measure total APK size from the current build output.
 
 On first Client SBS use in a stream session, the inference worker sequentially scans the ZipDepth
-TAR/XZ stream and writes only the selected complete graph into `code_cache/client-sbs-model-assets`, verifies its
-SHA-256, fsyncs a temporary file,
-and atomically renames it to a hash-named final file before passing its read-only descriptor to
-LiteRT. The cache prunes other staged graphs. A later stream reuses the verified selected file or
-extracts its newly selected aspect graph; first initialization timing includes one-time extraction
-and verification. A cold selection of a later TAR entry must decompress the preceding XZ stream,
-although those preceding files are not written; the verified cache avoids repeated decompression.
+TAR/Zstandard stream, writes the selected complete graph into `code_cache/client-sbs-model-assets`,
+verifies its SHA-256, fsyncs the temporary file, and atomically renames it to a hash-named final
+file before passing its read-only descriptor to LiteRT. The cache retains current aspect buckets
+and prunes obsolete and partial files. A later stream reuses a verified file or stages its newly
+selected aspect graph. Cold staging for a later TAR entry decodes the preceding entries and writes
+only the selected graph.
 
 Only one ZipDepth graph may compile or remain GPU-resident process-wide. The engine stays idle and
 resident when presentation switches from Client SBS to Normal, Raw, or Host SBS, then is reused
@@ -1551,7 +1548,7 @@ The tests cover:
   dimensions, buffer sizes, nearest-aspect routing, and legacy-ID migration.
 - `ClientSbsZipDepthV2CalibrationTest`: every production graph carries its independently fitted raw
   scale and an uncalibrated non-ZipDepth graph cannot enter V2 geometry.
-- `ClientSbsModelArchiveTest`: flavor-neutral solid TAR/XZ entry extraction and missing-entry
+- `ClientSbsModelArchiveTest`: flavor-neutral solid TAR/Zstandard entry extraction and missing-entry
   rejection.
 - `ClientSbsPackagedModelArchiveTest`: every packaged ZipDepth entry matches its manifest SHA-256,
   and retired family archives are absent from `nonRoot_game` assets.
@@ -1721,7 +1718,7 @@ if (-not $TestsPassed) { throw "Client SBS GPU smoke or disparity gate failed" }
 A pass requires all of the following:
 
 - Native LiteRT initializes with OpenCL/OpenGL interoperability.
-- Archive validation checks the one ZipDepth TAR/XZ asset, all three complete TAR entries, each
+- Archive validation checks the one ZipDepth TAR/Zstandard asset, all three complete TAR entries, each
   extracted byte count, and all three final SHA-256 values. It also checks that retired family
   archives are absent from the APK. Only manifest-qualified current graphs may remain staged in
   `code_cache/client-sbs-model-assets`; already verified aspect buckets are retained.
@@ -2002,7 +1999,7 @@ clips and per-frame results are under `optimization/oes-rgb-cause/` in the build
 ### Cold model staging, 2026-12-02
 
 On Galaxy XR, three samples per bucket and path used fresh staging destinations. XZ ran
-the production asset-cache path. The solid Zstandard level-15 archive used long-distance
+the previous production asset-cache path. The solid Zstandard level-15 archive used long-distance
 matching and the same tar traversal, SHA-256 verification, file sync and publication steps.
 The raw tar test measured APK file-descriptor slicing and SHA-256 without creating a model file.
 The measured intervals exclude LiteRT compilation. OS file caches were left in their normal
@@ -2019,8 +2016,11 @@ of about 271 KB before adding its decoder. The test AAR's extracted ARM64 librar
 about 490 KB. The uncompressed tar is 37,048,320 bytes. All three strategies verified
 the same graph hashes. Zstandard is the faster staging candidate with the smaller package
 cost. Raw-slice verification does not establish direct LiteRT compilation from the APK offset.
-The production archive still uses XZ. The test artifacts are under
-`optimization/cold-start/` in the build tree.
+Production now uses the solid Zstandard archive and the same verified-file staging path.
+The production APK repeated the cold-destination measurements at 85, 121, and 159 ms median
+for the three buckets in order. The decompressed TAR bytes match the previous production
+archive byte for byte. The test artifacts are under `optimization/cold-start/` and
+`optimization/zstd-production/` in the build tree.
 
 ### Sustained production-model benchmark
 

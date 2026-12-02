@@ -7,7 +7,7 @@ be regenerated or a historical benchmark reproduced.
 
 As of 2026-09-03, original ZipDepth Base is the only production Client SBS model family and the
 only family accepted by `tools/bundle-client-sbs-models.py`. The three production aspect graphs are
-packaged in `app/src/nonRoot_game/assets/client-sbs-zipdepth-models.tar.xz`. Previously packaged
+packaged in `app/src/nonRoot_game/assets/client-sbs-zipdepth-models.tar.zst`. Previously packaged
 DA-V2, MiDaS, and DepthART archives are retained under
 `tools/model-sources/retired-client-sbs-archives/`; that path is outside every Android source set
 and is never included in an APK. Their generators, provenance, and measurements remain below as
@@ -245,16 +245,17 @@ After all three original-Base ZipDepth graphs are present in one staging directo
 single standard solid family archive with:
 
 ```powershell
+python -m pip install zstandard==0.25.0
 python tools/bundle-client-sbs-models.py `
     --input-dir .\build\client-sbs-model-staging `
     --output-dir .\app\src\nonRoot_game\assets
 ```
 
-The bundler requires the three exact ZipDepth filenames, builds one temporary TAR/XZ, and atomically
-replaces its destination file. Run the packaged-archive test before committing. Do not copy loose
-models into source assets. The ZipDepth archive is 11,149,420 bytes with SHA-256
-`0b737e7ff7d6717c9b376e2e6d195eb5ff4a54d49d862e3415f155d137c78558`; the three entry hashes in
-the production-family table remain its stronger per-model contract.
+The bundler requires the three exact ZipDepth filenames, compresses the USTAR stream into one
+Zstandard frame at level 15 with long-distance matching, and atomically replaces the destination
+archive. Run the packaged-archive test before committing. Keep loose models in the staging
+directory. The [Client SBS architecture](../../docs/android-xr-sbs.md#client-sbs-native-gpu-path)
+records the packaged archive, and the production-family table here records the per-model hashes.
 
 ## LiteRT Community MiDaS v2.1 Small FP16-weight graph — historical benchmark only
 

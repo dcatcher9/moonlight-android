@@ -5,9 +5,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
+import com.github.luben.zstd.ZstdOutputStreamNoFinalizer;
+
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
-import org.apache.commons.compress.compressors.xz.XZCompressorOutputStream;
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.rules.TemporaryFolder;
@@ -229,7 +230,7 @@ public class ClientSbsModelAssetCacheTest {
 
     private static byte[] createArchive(String name, byte[] model) throws IOException {
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        try (XZCompressorOutputStream compressed = new XZCompressorOutputStream(bytes);
+        try (ZstdOutputStreamNoFinalizer compressed = new ZstdOutputStreamNoFinalizer(bytes);
              TarArchiveOutputStream archive = new TarArchiveOutputStream(compressed)) {
             TarArchiveEntry entry = new TarArchiveEntry(name);
             entry.setSize(model.length);

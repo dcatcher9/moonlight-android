@@ -58,6 +58,7 @@ public class ClientSbsPackagedModelArchiveTest {
     public void retiredCandidateArchivesAreNotPackagedInTheApk() {
         Context context = ApplicationProvider.getApplicationContext();
         for (String retiredArchive : new String[] {
+                "client-sbs-zipdepth-models.tar.xz",
                 "client-sbs-dav2-models.tar.xz",
                 "client-sbs-midas-models.tar.xz",
                 "client-sbs-depthart-models.tar.xz",
