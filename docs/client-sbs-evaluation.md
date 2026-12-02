@@ -1854,6 +1854,50 @@ models unless those conditions are controlled. The retired `350 x 196` Quality g
 The old `256 x 256` MiDaS measurement of 10.79–18.37 ms is retained only as historical data; do
 not mix it into the rectangular-bucket range.
 
+### Galaxy XR ZipDepth optimization tests, 2026-12-01
+
+The isolated model tests used the shipped dense convolution and FP16 global-context scaling on
+LiteRT 2.3.0 with the Low priority hint. Each leg discarded 20 warm-ups and timed 100 invocations.
+The tests used one real frame and one synthetic edge pattern for each shape. Every model variant
+fully delegated to one OpenCL partition. The headset reported thermal status 0 at the start and
+end of each leg.
+
+Moving the final linear `96→32` projection before bilinear upsampling saved 0.75–1.06 ms. Moving
+all four linear decoder projections saved 0.98–1.39 ms (11.4–12.5%). The complete FP16 depth fields
+for the four-projection candidate differed from stock by at most 0.23% RMSE normalized to the
+stock output range across the six input pairs. The real-frame LiteRT call-wall medians follow.
+
+| Shape | Stock | All four projections before upsampling |
+| --- | ---: | ---: |
+| `672 x 384` | 8.65 ms | 7.66 ms |
+| `896 x 384` | 11.11 ms | 9.77 ms |
+| `928 x 384` | 11.47 ms | 10.08 ms |
+
+The fully fused convex upsampling tail was 0.33–0.56 ms slower across the three shapes. The
+`36→9→36` channel-layout changes around grouped softmax ran as two materialized OpenCL
+reshapes. They took 0.75 ms at `672 x 384` and 1.08 ms at `928 x 384` in repeated diagnostic
+profiles. The number of GPU kernels fell from 108 to 92. The fused unfold and weighted sum
+were faster in the profiles, and the reshape and softmax costs outweighed those savings.
+
+Unprofiled `672 x 384` real-frame medians were 8.66 ms for stock, 9.51 ms for the wide softmax
+rewrite alone, 8.73 ms for the fused unfold and weighted sum with the original four softmax
+branches, and 9.01 ms for full fusion. Padding each softmax group to 12 channels reduced the
+reshape time by about 0.12 ms and increased work in the wider convolutions. That variant took
+9.09 ms overall. Normal execution produced bit-identical depth for these variants on the real
+frame and the built-in gradient. Diagnostic profiling produced different gradient outputs and
+was used only for kernel attribution. The stock convex tail remains in production.
+
+A separate offscreen test skipped the two classifier dispatches when lazy packing was active
+and the renderer passed `nearIdenticalCandidate = false`. CPU submission saved 0.09–0.11 ms per
+eligible frame. Five device tests passed, including pending history commit, discard and
+invalidation. The model and renderer changes remain experimental. These isolated results cover
+neither live playback pacing nor sustained thermal performance.
+
+Local evidence and experiment scripts are under `app/build/litert-ab-20261201/optimization/`.
+`projection/` holds the paired calls and depth snapshots, `convex-tail-profile/` holds the kernel
+profiles and ablations, and `classifier/` holds the dispatch test. The original headset APK was
+restored and verified by SHA-256.
+
 ### Sustained production-model benchmark
 
 The smoke timings above use only four invocations per fixed-shape graph and predate the controlled
