@@ -287,7 +287,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
         assertZipDepthBucket(
                 ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_16_9,
                 "zipdepth-base-static-672x384-fp16weights.tflite.model",
-                "6296d5c2e4f857fd551d854ebf4dd2ab2462c0d7372d526bf0a7463718b8b6d1",
+                "85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d",
                 672, 384);
     }
 
@@ -296,7 +296,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
         assertZipDepthBucket(
                 ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_21_9,
                 "zipdepth-base-static-896x384-fp16weights.tflite.model",
-                "31467ab0cd187b74c65b3b20f4850973309d120519b587610e3dd3e27b72df4a",
+                "65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b",
                 896, 384);
     }
 
@@ -305,7 +305,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
         assertZipDepthBucket(
                 ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_32_9,
                 "zipdepth-base-static-928x384-fp16weights.tflite.model",
-                "169d5e8802bea9aac839df6acb4a8dd8e92a53728ea6f4e39a4baca453fd34cc",
+                "71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563",
                 928, 384);
     }
 

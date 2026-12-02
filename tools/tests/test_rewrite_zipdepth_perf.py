@@ -125,7 +125,7 @@ class RewriteZipDepthProjectionTest(unittest.TestCase):
         source = TOOL.COMPAT.serialize_model(fixture())
         with self.assertRaisesRegex(TOOL.RewriteError, "SHA-256 mismatch"):
             TOOL.generate(source, "0" * 64, final_only=False)
-        with self.assertRaisesRegex(TOOL.RewriteError, "pinned production"):
+        with self.assertRaisesRegex(TOOL.RewriteError, "pinned pre-projection"):
             TOOL.generate(source, TOOL.COMPAT.sha256_bytes(source), final_only=False)
 
 

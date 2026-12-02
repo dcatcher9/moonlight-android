@@ -140,15 +140,15 @@ public class ClientSbsGpuInferenceEngineTest {
     @Test
     public void compilerCacheKeysPinAllProductionZipDepthBuckets() {
         assertEquals(
-                "zipdepth-base-static-672x384-6296d5c2e4f8-672x384-opencl-auto-v2",
+                "zipdepth-base-static-672x384-85d5506edb7c-672x384-opencl-auto-v2",
                 ClientSbsGpuInferenceEngine.compilerCacheDirectoryName(
                         ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_16_9));
         assertEquals(
-                "zipdepth-base-static-896x384-31467ab0cd18-896x384-opencl-auto-v2",
+                "zipdepth-base-static-896x384-65a3fba7df01-896x384-opencl-auto-v2",
                 ClientSbsGpuInferenceEngine.compilerCacheDirectoryName(
                         ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_21_9));
         assertEquals(
-                "zipdepth-base-static-928x384-169d5e8802be-928x384-opencl-auto-v2",
+                "zipdepth-base-static-928x384-71cee03ca1ad-928x384-opencl-auto-v2",
                 ClientSbsGpuInferenceEngine.compilerCacheDirectoryName(
                         ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_32_9));
     }

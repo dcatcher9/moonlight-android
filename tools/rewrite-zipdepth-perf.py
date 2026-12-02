@@ -7,7 +7,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import tempfile
 
 import numpy as np
@@ -22,8 +21,12 @@ SPEC.loader.exec_module(COMPAT)
 schema = COMPAT.schema
 RewriteError = COMPAT.ZipDepthRewriteError
 
-MANIFEST = (Path(__file__).resolve().parents[1]
-            / "app/src/main/java/com/limelight/utils/ClientSbsModelManifest.java")
+# These graphs have the original decoder order. The runtime manifest pins the rewritten output.
+PROJECTION_INPUTS = {
+    "6296d5c2e4f857fd551d854ebf4dd2ab2462c0d7372d526bf0a7463718b8b6d1": 672,
+    "31467ab0cd187b74c65b3b20f4850973309d120519b587610e3dd3e27b72df4a": 896,
+    "169d5e8802bea9aac839df6acb4a8dd8e92a53728ea6f4e39a4baca453fd34cc": 928,
+}
 PROJECTION_PAIRS = ((111, 113), (117, 118), (122, 123), (127, 128))
 CPU_RANGE_NRMSE_LIMIT = 1e-6
 
@@ -31,17 +34,6 @@ CPU_RANGE_NRMSE_LIMIT = 1e-6
 def require(condition: bool, reason: str) -> None:
     if not condition:
         raise RewriteError(reason)
-
-
-def production_pins() -> dict[str, int]:
-    fields = re.findall(
-        r'ZIPDEPTH_BASE_STATIC_(\d+_\d+)_ASSET\s*=\s*'
-        r'"zipdepth-base-static-(\d+)x384-fp16weights\.tflite\.model";\s*'
-        r'private static final String ZIPDEPTH_BASE_STATIC_\1_SHA256\s*=\s*"([0-9a-f]{64})";',
-        MANIFEST.read_text(encoding="utf-8"))
-    pins = {digest: int(width) for _, width, digest in fields}
-    require(len(pins) == len(fields) == 3, "Expected three pinned ZipDepth Base graphs")
-    return pins
 
 
 def commute_projection(model, resize_index: int, projection_index: int) -> None:
@@ -126,15 +118,14 @@ def commute_projection(model, resize_index: int, projection_index: int) -> None:
 def generate(source: bytes, expected_hash: str, final_only: bool) -> tuple[bytes, int]:
     digest = COMPAT.sha256_bytes(source)
     require(digest == expected_hash.lower(), "Source SHA-256 mismatch")
-    pins = production_pins()
-    require(digest in pins, "Source is not a pinned production ZipDepth graph")
+    require(digest in PROJECTION_INPUTS, "Source is not a pinned pre-projection ZipDepth graph")
     require(source[4:8] == b"TFL3", "Source is not a TFLite FlatBuffer")
     model = schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(source, 0))
     require(len(model.subgraphs) == 1, "Expected one subgraph")
     graph = model.subgraphs[0]
     require(len(graph.operators) == 163 and len(graph.inputs) == len(graph.outputs) == 1,
             "Unexpected production graph operator or tensor count")
-    width = pins[digest]
+    width = PROJECTION_INPUTS[digest]
     for index, channels in ((graph.inputs[0], 3), (graph.outputs[0], 1)):
         public = graph.tensors[int(index)]
         require(tuple(public.shape) == (1, 384, width, channels)

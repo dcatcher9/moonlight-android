@@ -390,9 +390,9 @@ is aspect routing within one model family, not a user-selectable model choice.
 
 | ZipDepth target | Input/output size | Asset | SHA-256 |
 | --- | --- | --- | --- |
-| 16:9-nearest | `672 x 384` | `zipdepth-base-static-672x384-fp16weights.tflite.model` | `6296d5c2e4f857fd551d854ebf4dd2ab2462c0d7372d526bf0a7463718b8b6d1` |
-| 21:9-nearest | `896 x 384` | `zipdepth-base-static-896x384-fp16weights.tflite.model` | `31467ab0cd187b74c65b3b20f4850973309d120519b587610e3dd3e27b72df4a` |
-| ultrawide-nearest | `928 x 384` | `zipdepth-base-static-928x384-fp16weights.tflite.model` | `169d5e8802bea9aac839df6acb4a8dd8e92a53728ea6f4e39a4baca453fd34cc` |
+| 16:9-nearest | `672 x 384` | `zipdepth-base-static-672x384-fp16weights.tflite.model` | `85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d` |
+| 21:9-nearest | `896 x 384` | `zipdepth-base-static-896x384-fp16weights.tflite.model` | `65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b` |
+| ultrawide-nearest | `928 x 384` | `zipdepth-base-static-928x384-fp16weights.tflite.model` | `71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563` |
 
 The XR distribution packages the three fixed-shape graphs in one standard solid family archive:
 
@@ -404,8 +404,8 @@ exploit redundancy across the three static graphs. There is no base/delta encodi
 custom model representation, or model reconstruction step. The Java manifest maps each graph to
 its TAR entry and records its expected SHA-256.
 
-The deterministic TAR/Zstandard archive is 11,419,431 bytes (10.89 MiB), SHA-256
-`05c78f38206920b1a8e432c6c513f8f58a0c4523911b62b9457ac652db40f3ff`. Android stores the
+The deterministic TAR/Zstandard archive is 11,419,429 bytes (10.89 MiB), SHA-256
+`a49304648d45b982415c7db6448c0b4bb78e40e043cb204f078d56fcea6a64a6`. Android stores the
 compressed asset directly. Retired DA-V2,
 MiDaS, and DepthART archives remain outside Android source sets under
 `tools/model-sources/retired-client-sbs-archives/`; they are not packaged in any APK.
@@ -440,7 +440,8 @@ All three public contracts are packed Float32 NHWC RGB `[1, H, W, 3]` to packed 
 convex upsampler, not `base_npu`. Its exact tail is lowered to standard operators, one grouped
 convolution is densified, and its global-context
 weighted reduction uses an algebraically equivalent 1024x/1024x scale to avoid Adreno FP16
-flush-to-zero. Every graph has 163 operations. Embedded ImageNet normalization consumes the shared
+flush-to-zero. Four bias-free linear decoder projections run before their bilinear resize
+operators. Every graph has 163 operations. Embedded ImageNet normalization consumes the shared
 raw `[0,1]` RGB input, and the output is nonnegative high-is-near relative inverse depth.
 
 All three aspect graphs use the same native path. Downsampling integrates the exact source-cell

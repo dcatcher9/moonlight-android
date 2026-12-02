@@ -1060,6 +1060,9 @@ dimensions rather than DA-V2's 14-aligned dimensions.
 
 > **2026-11-14:** the client scene-cut pipeline was removed; scene-cut statements in this
 > section are historical. See [Depth health](android-xr-sbs.md#depth-health).
+>
+> **2026-12-02:** the table below pins the pre-projection graphs used in these measurements.
+> See the [current model identities](android-xr-sbs.md#client-sbs-native-gpu-path).
 
 ZipDepth uses the original `base` checkpoint and learned convex upsampler, not the lower-edge-detail
 `base_npu` variant. All three static graphs keep the short side at 384; `896 x 384` exactly serves
@@ -1157,7 +1160,7 @@ compression to exploit the graphs' cross-file similarity. There are no base entr
 transforms, custom model representations, or reconstructed model bytes. The Java manifest records
 each graph's TAR entry and expected SHA-256.
 
-The deterministic ZipDepth archive is 11,419,431 bytes (10.89 MiB) and is stored directly in the APK.
+The current deterministic ZipDepth archive is 11,419,429 bytes (10.89 MiB) and is stored directly in the APK.
 The three retired archives total 85,369,400 bytes (81.41 MiB) and remain under
 `tools/model-sources/retired-client-sbs-archives/`, outside Gradle's Android source sets.
 Measure total APK size from the current build output.
@@ -1870,8 +1873,8 @@ stock output range across the six input pairs. The real-frame LiteRT call-wall m
 | `896 x 384` | 11.11 ms | 9.77 ms |
 | `928 x 384` | 11.47 ms | 10.08 ms |
 
-Use [the guarded projection generator](../tools/rewrite-zipdepth-perf.py) with one extracted
-production model and its SHA-256 from `ClientSbsModelManifest.java`. It validates the CPU output
+Use [the guarded projection generator](../tools/rewrite-zipdepth-perf.py) with one pre-projection
+model and its matching source SHA-256 from `PROJECTION_INPUTS`. It validates the CPU output
 and writes a loose candidate under `build/` or `temp/`. Pass `--final-only` to move just the
 last projection and `--input-rgb` once per additional Float32 NHWC input.
 
