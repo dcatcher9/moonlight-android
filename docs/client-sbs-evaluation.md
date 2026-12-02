@@ -1966,6 +1966,62 @@ remain unmeasured. The packaged model and LiteRT version were kept fixed for thi
 The shader exports and runs are under `optimization/branch-resolve/` and
 `optimization/branch-texture-history/` in the same build tree.
 
+### Hardware-decoded OES tap pairing, 2026-12-02
+
+The paired tap reduced the offscreen SDR model-input draw from 0.96 to 0.59 ms at 1440p and
+from 3.86 to 2.00 ms at 4K. Both paths sampled the same Galaxy XR hardware-decoded HEVC frame.
+The model target was 672 × 384. The original RGB and reuse comparison covered 16 frames per
+resolution and matched all 30 reuse decisions.
+
+The follow-up isolated the large RGB differences. On a regular RGB texture, grouping the same
+footprint into weighted taps differed by at most one code. Hardware-decoded grayscale also
+stayed within one code. On a 4:2:0 clip with constant luma and alternating chroma, point and
+midpoint samples stayed inside the RGB range at 63–192. A horizontal midpoint differed from
+the average of two converted point samples by up to 34 codes on even starting pixels and
+matched on odd starting pixels. This directly demonstrates the chroma sampling phase effect
+without gamut clipping on that fixture. The separate contribution of clipping to the largest
+errors on saturated edges remains unmeasured.
+[Khronos leaves external-texture filtering order relative to RGB conversion implementation-dependent](https://registry.khronos.org/OpenGL/extensions/OES/OES_EGL_image_external.txt).
+
+Each input variant ran the same packaged ZipDepth graph on LiteRT 2.3.0 Low with independent
+adaptive-camera state. The experiment inferred depth on every frame and passed it through the
+production depth and disparity processors. Errors use the reference field's per-frame range.
+
+| Decoded fixture | Depth RMSE, mean / max | Parallax RMSE, mean / max |
+| --- | ---: | ---: |
+| 1440p SDR, 16 frames | 1.220% / 2.191% | 1.205% / 2.217% |
+| 4K SDR, 16 frames | 1.135% / 1.624% | 1.127% / 1.628% |
+| 4K HDR PQ Main10, 16 frames | 1.119% / 2.641% | 1.207% / 2.512% |
+
+All 48 pairs matched raw-field and geometry readiness and produced zero invalid or collapsed
+fields. All 45 consecutive-frame reuse decisions matched. The HDR candidate applied tone mapping
+after each paired external tap. Both SDR sizes and HDR exceeded the proposed 0.5% geometry
+gate, so the production sampler stays on the per-cell path. The fixture shaders, generated
+clips and per-frame results are under `optimization/oes-rgb-cause/` in the build tree.
+
+### Cold model staging, 2026-12-02
+
+On Galaxy XR, three samples per bucket and path used fresh staging destinations. XZ ran
+the production asset-cache path. The solid Zstandard level-15 archive used long-distance
+matching and the same tar traversal, SHA-256 verification, file sync and publication steps.
+The raw tar test measured APK file-descriptor slicing and SHA-256 without creating a model file.
+The measured intervals exclude LiteRT compilation. OS file caches were left in their normal
+state.
+
+| ZipDepth shape | XZ verified staging | Zstandard verified staging | Raw APK slice verification |
+| --- | ---: | ---: | ---: |
+| 672 × 384 | 3,485 ms | 83 ms | 10.2 ms |
+| 896 × 384 | 3,579 ms | 127 ms | 10.6 ms |
+| 928 × 384 | 3,613 ms | 140 ms | 10.5 ms |
+
+The XZ asset is 11,149,420 bytes. The Zstandard archive is 11,420,221 bytes, an increase
+of about 271 KB before adding its decoder. The test AAR's extracted ARM64 library is
+about 490 KB. The uncompressed tar is 37,048,320 bytes. All three strategies verified
+the same graph hashes. Zstandard is the faster staging candidate with the smaller package
+cost. Raw-slice verification does not establish direct LiteRT compilation from the APK offset.
+The production archive still uses XZ. The test artifacts are under
+`optimization/cold-start/` in the build tree.
+
 ### Sustained production-model benchmark
 
 The smoke timings above use only four invocations per fixed-shape graph and predate the controlled
