@@ -225,7 +225,9 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
      * been postprocessed. The GPU reads {@code processorStateBuffer}'s frame-state word: a
      * V2-valid field becomes the reuse owner. The CPU reserves the submitted texture in either
      * case. If the field is invalid, the GPU clears owner eligibility before the next comparison,
-     * and neither texture can provide reusable geometry until a valid commit. Does not wait.
+     * and neither texture can provide reusable geometry until a valid commit. A subsequent
+     * candidate can still reach classification and receive OWNER_INVALID without a CPU readback
+     * of the commit result. Does not wait.
      */
     public void commitAcceptedFrame(int processorStateBuffer) {
         assertOwnerContext();

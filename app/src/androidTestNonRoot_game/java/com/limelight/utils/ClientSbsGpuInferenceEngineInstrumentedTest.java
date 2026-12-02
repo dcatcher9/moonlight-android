@@ -66,19 +66,21 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
             assertNotNull(engine);
             ExecutorService worker = Executors.newSingleThreadExecutor();
             long[] consumed = new long[2];
-            int[] texture = new int[1];
+            int[] textures = new int[2];
             int[] records = new int[1];
             try {
                 worker.submit(() -> { engine.initialize(context, manifest); return null; }).get();
                 assertTrue("Production worker must support conditional RGBA8 packing",
                         engine.supportsLazyInputPacking());
-                GLES30.glGenTextures(1, texture, 0);
-                GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture[0]);
-                GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height);
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER,
-                        GLES30.GL_NEAREST);
-                GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER,
-                        GLES30.GL_NEAREST);
+                GLES30.glGenTextures(textures.length, textures, 0);
+                for (int texture : textures) {
+                    GLES30.glBindTexture(GLES30.GL_TEXTURE_2D, texture);
+                    GLES30.glTexStorage2D(GLES30.GL_TEXTURE_2D, 1, GLES30.GL_RGBA8, width, height);
+                    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MIN_FILTER,
+                            GLES30.GL_NEAREST);
+                    GLES30.glTexParameteri(GLES30.GL_TEXTURE_2D, GLES30.GL_TEXTURE_MAG_FILTER,
+                            GLES30.GL_NEAREST);
+                }
                 int[] alignment = new int[1];
                 GLES30.glGetIntegerv(GLES31.GL_SHADER_STORAGE_BUFFER_OFFSET_ALIGNMENT, alignment, 0);
                 int stride = ((32 + alignment[0] - 1) / alignment[0]) * alignment[0];
@@ -89,9 +91,9 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
 
                 // Establish ordinary ownership in both slots using distinct current textures.
                 for (int slot = 0; slot < 2; slot++) {
-                    uploadReuseTexture(texture[0], width, height, slot);
+                    uploadReuseTexture(textures[slot], width, height, slot);
                     runReuseInvocation(engine, worker, consumed, slot, false,
-                            records[0], slot * stride, 0L, texture[0]);
+                            records[0], slot * stride, 0L, textures[slot]);
                     assertEquals(ClientSbsGpuInferenceEngine.RunDisposition.INFER,
                             engine.getLastRunDisposition(slot));
                     assertPackedReuseTexture(engine.getInputBufferId(slot), width, height, slot);
@@ -108,7 +110,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
                             ClientSbsNearIdenticalPolicy.DECISION_REUSE_TAG,
                             ClientSbsNearIdenticalPolicy.REASON_REUSE, false);
                     runReuseInvocation(engine, worker, consumed, slot, true,
-                            records[0], slot * stride, 10L + slot, texture[0]);
+                            records[0], slot * stride, 10L + slot, textures[slot]);
                     assertEquals(ClientSbsGpuInferenceEngine.RunDisposition.REUSE,
                             engine.getLastRunDisposition(slot));
                     assertEquals(ClientSbsNearIdenticalPolicy.REASON_REUSE,
@@ -126,7 +128,9 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
                     int slot = scenario % 2;
                     int variant = scenario + 2;
                     long token = 100L + scenario;
-                    uploadReuseTexture(texture[0], width, height, variant);
+                    // Each native tensor slot sees both renderer texture names.
+                    int texture = textures[(scenario / 2) % textures.length];
+                    uploadReuseTexture(texture, width, height, variant);
                     poisonFloatBuffer(engine.getInputBufferId(slot), manifest.getInputByteSize());
                     poisonFloatBuffer(engine.getOutputBufferId(slot), manifest.getOutputByteSize());
                     // An authentic older decision cannot claim the current capture. Vary only
@@ -145,7 +149,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
                             decision, reason, scenario == 0);
                     runReuseInvocation(engine, worker, consumed, slot, scenario != 2,
                             records[0], scenario == 11 ? stride * 2 : slot * stride,
-                            token, texture[0]);
+                            token, texture);
                     assertEquals("Fallback scenario " + scenario,
                             ClientSbsGpuInferenceEngine.RunDisposition.INFER,
                             engine.getLastRunDisposition(slot));
@@ -169,7 +173,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
                                 ClientSbsNearIdenticalPolicy.DECISION_REUSE_TAG,
                                 ClientSbsNearIdenticalPolicy.REASON_REUSE, false);
                         runReuseInvocation(engine, worker, consumed, slot, true,
-                                records[0], slot * stride, 999L, texture[0]);
+                                records[0], slot * stride, 999L, texture);
                         assertEquals(ClientSbsGpuInferenceEngine.RunDisposition.REUSE,
                                 engine.getLastRunDisposition(slot));
                         assertEquals(0L, engine.getLastLiteRtRunWallNanos(slot));
@@ -188,7 +192,7 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
                 } finally {
                     worker.shutdownNow();
                     GLES30.glDeleteBuffers(1, records, 0);
-                    GLES30.glDeleteTextures(1, texture, 0);
+                    GLES30.glDeleteTextures(textures.length, textures, 0);
                 }
             }
         } finally {

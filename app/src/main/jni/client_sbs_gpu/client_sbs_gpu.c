@@ -70,7 +70,9 @@ typedef struct ClientSbsGpuEngine {
     GLuint input_buffers[CLIENT_SBS_GPU_BUFFER_SLOT_COUNT];
     GLuint output_buffers[CLIENT_SBS_GPU_BUFFER_SLOT_COUNT];
     GLuint lazy_pack_program;
-    GLuint validated_model_texture;
+    // The renderer retains two immutable model-input textures. Their names are independent of
+    // the native tensor slots and are valid only for this engine's share group.
+    GLuint validated_model_textures[2];
     GLint lazy_pack_texture_uniform;
     int input_width;
     int input_height;
@@ -214,7 +216,7 @@ static void release_litert_resources(ClientSbsGpuEngine* engine) {
         glDeleteProgram(engine->lazy_pack_program);
     }
     engine->lazy_pack_program = 0;
-    engine->validated_model_texture = 0;
+    memset(engine->validated_model_textures, 0, sizeof(engine->validated_model_textures));
     memset(engine->input_buffers, 0, sizeof(engine->input_buffers));
     memset(engine->output_buffers, 0, sizeof(engine->output_buffers));
     engine->last_litert_run_wall_ns = 0;
@@ -1612,7 +1614,8 @@ static bool pack_current_model_texture(ClientSbsGpuEngine* engine, int slot, GLu
     }
     glActiveTexture(GL_TEXTURE0);
     glBindTexture(GL_TEXTURE_2D, texture);
-    if (engine->validated_model_texture != texture) {
+    if (engine->validated_model_textures[0] != texture
+            && engine->validated_model_textures[1] != texture) {
         GLint width = 0, height = 0, format = 0;
         glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_WIDTH, &width);
         glGetTexLevelParameteriv(GL_TEXTURE_2D, 0, GL_TEXTURE_HEIGHT, &height);
@@ -1623,7 +1626,8 @@ static bool pack_current_model_texture(ClientSbsGpuEngine* engine, int slot, GLu
             glBindTexture(GL_TEXTURE_2D, 0);
             return false;
         }
-        engine->validated_model_texture = texture;
+        engine->validated_model_textures[1] = engine->validated_model_textures[0];
+        engine->validated_model_textures[0] = texture;
     }
     glMemoryBarrier(GL_TEXTURE_FETCH_BARRIER_BIT);
     glUseProgram(engine->lazy_pack_program);
