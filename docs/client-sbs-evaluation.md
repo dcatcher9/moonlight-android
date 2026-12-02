@@ -1996,6 +1996,36 @@ after each paired external tap. Both SDR sizes and HDR exceeded the proposed 0.5
 gate, so the production sampler stays on the per-cell path. The fixture shaders, generated
 clips and per-frame results are under `optimization/oes-rgb-cause/` in the build tree.
 
+#### Chroma-aligned SDR pairing
+
+On the same `c2.qti.hevc.decoder` SDR fixtures, pairing from odd source-cell indices on both
+axes reduced the maximum RGB error to one 8-bit code. At 1440p, 99.43% of RGB values matched
+exactly. At 4K, 99.60% matched. Keeping the horizontal alignment and pairing from even vertical
+indices raised the maximum RGB error to 41 and 22 codes respectively, confirming that both axes
+matter on this decoder and texture transform.
+
+Each row compares 16 frames at either resolution on the 672 × 384 model grid. Timing reports the
+median offscreen model-input draw from submission to GPU completion, with 30 measurements per
+variant and resolution. Geometry columns report the largest per-frame range-normalized RMSE in
+depth and parallax, respectively.
+
+| Variant | 1440p stock → variant | 1440p depth / parallax | 4K stock → variant | 4K depth / parallax |
+| --- | ---: | ---: | ---: | ---: |
+| Both axes aligned | 0.979 → 0.614 ms | 1.041% / 1.033% | 3.499 → 1.985 ms | 0.982% / 0.902% |
+| Horizontal only | 0.973 → 0.738 ms | 1.420% / 1.482% | 3.680 → 2.542 ms | 0.935% / 0.937% |
+| Vertical only | 1.004 → 0.756 ms | 1.209% / 1.244% | 3.616 → 2.872 ms | 0.971% / 0.967% |
+| Aligned, pair fully covered cells only | 1.013 → 1.383 ms | 1.371% / 1.401% | 3.595 → 2.308 ms | 1.182% / 1.195% |
+| Direct vertical flip with stock taps | 0.973 → 0.976 ms | 0% / 0% | 3.733 → 3.779 ms | 0% / 0% |
+
+Running stock against itself gave identical RGB, depth and parallax in all 32 comparisons.
+All variants matched the stock readiness and reuse decisions, with zero invalid or collapsed
+fields. Even the one-code differences in the aligned variants were enough to exceed the 0.5%
+geometry gate on these fixtures. Separating fractional edge taps lowered the number of changed
+RGB values and still exceeded the gate. Production therefore keeps the stock per-cell filter.
+The original headset APK and all 11 persistent data hashes were verified after both test runs.
+The generated shaders and device logs are in `optimization/oes-phase/` and
+`optimization/oes-phase-precision/` in the build tree.
+
 ### Cold model staging, 2026-12-02
 
 On Galaxy XR, three samples per bucket and path used fresh staging destinations. XZ ran
