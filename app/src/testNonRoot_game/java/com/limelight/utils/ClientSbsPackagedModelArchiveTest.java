@@ -73,7 +73,7 @@ public class ClientSbsPackagedModelArchiveTest {
     public void packagedModelNoticesAreCompleteAndUnchanged() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
         String[][] expectedAssets = {
-                {"NOTICE.txt", "08981f4c44de8ff4e81a422f456e5211e7928063dd6ea3289e2446cc39050552"},
+                {"NOTICE.txt", "051142969d3cc5f05df796e5c13bb568b2d02f46b3f3173e60e5a4fb4e43d796"},
                 {"LICENSE-APACHE-2.0.txt", "c71d239df91726fc519c6eb72d318ec65820627232b2f796219e87dcf35d0ab4"},
                 {"LICENSE-ZIPDEPTH-MIT.txt", "0007e2ff761f1b89ad89327870b807cd4de00cb657b442b62de2f92fdc87d508"},
         };
