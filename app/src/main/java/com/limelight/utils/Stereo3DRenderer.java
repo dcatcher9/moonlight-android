@@ -183,7 +183,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private volatile boolean hdrOutputCapable;
     private boolean hdrWindowCapable;
     private int modelInputProgram;
-    private ClientSbsModelInputCompute modelInputCompute;
+    private ClientSbsModelInputCompute modelInputSdrCompute;
+    private ClientSbsModelInputCompute modelInputHdrCompute;
     private int modelInputPackProgram;
     private int simple3dProgram;
     private QuadProgramBindings simpleProgramBindings;
@@ -1343,10 +1344,12 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 ShaderUtils.VERTEX_SHADER,
                 ClientSbsShaders.createModelInputFragment(
                         pipelineContract.usesDirectFullFrameResize()));
-        modelInputCompute = pipelineContract.usesDirectFullFrameResize()
-                && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)
-                ? ClientSbsModelInputCompute.createForCurrentContext(modelInputWidth, modelInputHeight)
-                : null;
+        boolean canUseModelInputCompute = pipelineContract.usesDirectFullFrameResize()
+                && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight);
+        modelInputSdrCompute = canUseModelInputCompute ? ClientSbsModelInputCompute.createForCurrentContext(
+                modelInputWidth, modelInputHeight, false) : null;
+        modelInputHdrCompute = canUseModelInputCompute ? ClientSbsModelInputCompute.createForCurrentContext(
+                modelInputWidth, modelInputHeight, true) : null;
         modelInputPackProgram = createComputeProgram("model-input pack",
                 ClientSbsShaders.createModelInputPackCompute(
                         modelInputWidth, modelInputHeight));
@@ -2030,15 +2033,21 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     }
 
     private void drawModelInput(int texture, int framebuffer) {
-        if (modelInputCompute != null && !hdrInput
+        boolean hdr = hdrInput;
+        ClientSbsModelInputCompute compute = hdr ? modelInputHdrCompute : modelInputSdrCompute;
+        if (compute != null
                 && ClientSbsModelInputCompute.supportsSource(sourceWidth, sourceHeight)) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-            if (modelInputCompute.draw(frameSource.videoTextureId, texture,
-                    frameSource.videoTextureTransform, sourceWidth, sourceHeight)) {
+            if (compute.draw(frameSource.videoTextureId, texture, frameSource.videoTextureTransform,
+                    sourceWidth, sourceHeight)) {
                 return;
             }
-            modelInputCompute.close();
-            modelInputCompute = null;
+            compute.close();
+            if (hdr) {
+                modelInputHdrCompute = null;
+            } else {
+                modelInputSdrCompute = null;
+            }
         }
 
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, framebuffer);
@@ -2823,7 +2832,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         drainGlErrors();
         modelInputTextures[slot] = ClientSbsColorTargets.createTexture(
                 modelInputWidth, modelInputHeight, ClientSbsColorTargets.Format.RGBA8,
-                modelInputCompute != null);
+                modelInputSdrCompute != null || modelInputHdrCompute != null);
         GLES20.glGenFramebuffers(1, modelInputFramebuffers, slot);
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, modelInputFramebuffers[slot]);
         GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,

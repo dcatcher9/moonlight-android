@@ -120,7 +120,7 @@ final class ClientSbsShaders {
             aspectUniform,
             mirrorFunction,
             HDR_TO_SDR_FUNCTIONS,
-            modelInputSamplingFunctions(directFullFrame, true),
+            modelInputSamplingFunctions(directFullFrame, true, false),
             "void main() {",
             sourceCoordinates,
             effectiveRatio,
@@ -138,21 +138,22 @@ final class ClientSbsShaders {
             "}");
     }
 
-    /** Downsamples a full SDR frame with the fragment path's tap order and RGBA8 export. */
-    static String createModelInputSdrCompute(int width, int height) {
+    /** Downsamples a full frame with the fragment path's per-tap color conversion and RGBA8 export. */
+    static String createModelInputCompute(int width, int height, int groupWidth, int groupHeight,
+                                          boolean hdr) {
         return String.join("\n",
             "#version 310 es",
             "#extension GL_OES_EGL_image_external_essl3 : require",
             "precision highp float;",
             "precision highp int;",
-            "layout(local_size_x=8, local_size_y=8) in;",
+            "layout(local_size_x=" + groupWidth + ", local_size_y=" + groupHeight + ") in;",
             "const int MAX_AREA_SOURCE_CELLS = " + MODEL_INPUT_MAX_AREA_SOURCE_CELLS + ";",
             "uniform highp samplerExternalOES u_Texture;",
             "uniform mat4 u_TextureTransform;",
             "uniform vec2 u_sourceSize;",
             "uniform vec2 u_downsampleRatio;",
             "layout(rgba8, binding=0) uniform writeonly highp image2D uTarget;",
-            modelInputSamplingFunctions(true, false),
+            (hdr ? HDR_TO_SDR_FUNCTIONS + "\n" : "") + modelInputSamplingFunctions(true, false, hdr),
             "void main() {",
             "  ivec2 targetPixel = ivec2(gl_GlobalInvocationID.xy);",
             "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
@@ -168,7 +169,8 @@ final class ClientSbsShaders {
             "}");
     }
 
-    private static String modelInputSamplingFunctions(boolean directFullFrame, boolean fragment) {
+    private static String modelInputSamplingFunctions(boolean directFullFrame, boolean fragment,
+                                                       boolean hdr) {
         String sourceCellUv = directFullFrame
                 ? String.join("\n",
                 // GLSL ES 1.00 has no integer clamp overload, so clamp in float coordinates.
@@ -180,10 +182,11 @@ final class ClientSbsShaders {
                 "  vec2 sourceUv = (vec2(sourceCell) + vec2(0.5)) / u_sourceSize;",
                 "  return vec2(mirrorCoordinate(sourceUv.x),",
                 "      mirrorCoordinate(sourceUv.y));");
+        String colorConversion = fragment ? "  if (u_isHdr) return tonemapHdr(encoded);\n  return encoded;"
+                : hdr ? "  return tonemapHdr(encoded);" : "\n  return encoded;";
         return String.join("\n",
             "vec3 toModelColor(vec3 encoded) {",
-            fragment ? "  if (u_isHdr) return tonemapHdr(encoded);" : "",
-            "  return encoded;",
+            colorConversion,
             "}",
             "vec2 sourceCellUv(ivec2 sourceCell) {",
             sourceCellUv,

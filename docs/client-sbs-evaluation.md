@@ -2077,6 +2077,43 @@ Probe sources and logs are under `optimization/oes-rounding/`, `optimization/oes
 `optimization/oes-store-precision/`, `optimization/oes-compute-validation/` and
 `optimization/oes-compute-production/` in the build tree.
 
+#### Compute downsampling for HDR
+
+The HDR candidate applies the stock PQ tone mapper at each source-cell sample, before weighting
+and accumulation. It uses the same FP16 conversion and explicit `RGBA8` rounding as the SDR
+path. Three compute workgroup layouts matched the fragment shader's RGB, depth, parallax and
+reuse outputs across 88 hardware-decoded Main10 frames per layout.
+
+| Compute workgroup | 1440p PQ clip | 4K PQ clip |
+| --- | ---: | ---: |
+| 8 × 8 | 3.333 ms | 9.122 ms |
+| 8 × 4 | 3.368 ms | 9.119 ms |
+| 16 × 4 | 3.325 ms | 8.983 ms |
+
+The corresponding fragment medians were 3.700–3.762 ms at 1440p and 9.464–9.481 ms at 4K.
+The 16 × 4 layout also led on the other two 4K HDR fixtures. Timings cover command submission
+through GPU completion in the offscreen path.
+
+A single 16 × 4 program with a uniform HDR branch matched the reference outputs. On the
+same 1440p SDR fixture it took 0.983 ms versus 0.887 ms for the existing SDR compute shader.
+The renderer therefore uses separate SDR and HDR programs. The generated 8 × 8 SDR shader
+and both fragment variants match the preceding build's shader text byte for byte.
+
+| Packaged HDR input | Fragment → compute |
+| --- | ---: |
+| 1440p PQ, natural scene | 3.809 → 3.332 ms |
+| 4K PQ, synthetic scene | 9.492 → 8.990 ms |
+| 4K PQ, natural scene | 9.481 → 8.978 ms |
+| 4K PQ, brighter scene | 9.463 → 8.951 ms |
+| 4K PQ, affine crop | 10.851 → 10.337 ms |
+
+The packaged shader matched RGB, depth and parallax on 112 Main10 HDR frames and 48 SDR
+frames. All 153 reuse decisions matched, with zero invalid or collapsed fields. The paired SDR
+recheck measured 0.873 → 0.859 ms at 1440p and 3.240 → 3.176 ms at 4K. All seven packaged
+Galaxy XR tests passed. The original APK and 11 persistent data hashes were verified afterward.
+Probes and logs are in `optimization/oes-hdr-compute/`, `optimization/oes-hdr-production/` and
+`optimization/oes-hdr-specialized/` in the build tree.
+
 ### Cold model staging, 2026-12-02
 
 On Galaxy XR, three samples per bucket and path used fresh staging destinations. XZ ran

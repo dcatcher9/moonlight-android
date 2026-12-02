@@ -67,14 +67,19 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
     }
 
     @Test
-    public void galaxyXrSdrComputeMatchesFragmentRgba8() {
+    public void galaxyXrComputeMatchesFragmentAcrossHdrSwitches() {
         assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
         try (EglFixture ignored = EglFixture.create();
-             ClientSbsModelInputCompute compute =
-                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT)) {
-            assertNotNull(compute);
-            runModelInputCase(WIDTH, HEIGHT, 2560, 1440, true, false, compute);
-            runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, false, compute);
+             ClientSbsModelInputCompute sdr =
+                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT, false);
+             ClientSbsModelInputCompute hdr =
+                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT, true)) {
+            assertNotNull(sdr);
+            assertNotNull(hdr);
+            runModelInputCase(WIDTH, HEIGHT, 2560, 1440, true, false, sdr);
+            runModelInputCase(WIDTH, HEIGHT, 2560, 1440, true, true, hdr);
+            runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, true, hdr);
+            runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, false, sdr);
         }
     }
 

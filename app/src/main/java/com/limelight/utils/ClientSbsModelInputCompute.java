@@ -8,7 +8,7 @@ import android.os.Build;
 import com.limelight.LimeLog;
 import com.limelight.sbs.ClientSbsGlCompute;
 
-/** Optional SDR downsample for the native Galaxy XR driver. Owned by one renderer GL context. */
+/** Optional model-input downsample for the native Galaxy XR driver. Owned by one EGL context. */
 final class ClientSbsModelInputCompute implements AutoCloseable {
     private final int program;
     private final int transform;
@@ -16,9 +16,11 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
     private final int downsampleRatio;
     private final int width;
     private final int height;
+    private final int groupsX;
+    private final int groupsY;
     private boolean validated;
 
-    static ClientSbsModelInputCompute createForCurrentContext(int width, int height) {
+    static ClientSbsModelInputCompute createForCurrentContext(int width, int height, boolean hdr) {
         if (width != 672 || height != 384 || !"SM-I610".equals(Build.MODEL)
                 || !"Adreno (TM) 740".equals(GLES20.glGetString(GLES20.GL_RENDERER))) {
             return null;
@@ -28,15 +30,22 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
                 || !(" " + extensions + " ").contains(" GL_OES_EGL_image_external_essl3 ")) {
             return null;
         }
-        int program = ClientSbsGlPrograms.createComputeProgram("SDR model input downsample",
-                ClientSbsShaders.createModelInputSdrCompute(width, height));
-        return program == 0 ? null : new ClientSbsModelInputCompute(program, width, height);
+        int groupWidth = hdr ? 16 : 8;
+        int groupHeight = hdr ? 4 : 8;
+        int program = ClientSbsGlPrograms.createComputeProgram(
+                hdr ? "HDR model input downsample" : "SDR model input downsample",
+                ClientSbsShaders.createModelInputCompute(width, height, groupWidth, groupHeight, hdr));
+        return program == 0 ? null
+                : new ClientSbsModelInputCompute(program, width, height, groupWidth, groupHeight);
     }
 
-    private ClientSbsModelInputCompute(int program, int width, int height) {
+    private ClientSbsModelInputCompute(int program, int width, int height, int groupWidth,
+                                       int groupHeight) {
         this.program = program;
         this.width = width;
         this.height = height;
+        groupsX = (width + groupWidth - 1) / groupWidth;
+        groupsY = (height + groupHeight - 1) / groupHeight;
         transform = GLES20.glGetUniformLocation(program, "u_TextureTransform");
         sourceSize = GLES20.glGetUniformLocation(program, "u_sourceSize");
         downsampleRatio = GLES20.glGetUniformLocation(program, "u_downsampleRatio");
@@ -63,7 +72,7 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
             if (!validated && !checkFirstDraw("image binding")) {
                 return false;
             }
-            GLES31.glDispatchCompute((width + 7) / 8, (height + 7) / 8, 1);
+            GLES31.glDispatchCompute(groupsX, groupsY, 1);
             GLES31.glMemoryBarrier(GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
                     | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT | GLES31.GL_FRAMEBUFFER_BARRIER_BIT);
         } finally {
@@ -78,7 +87,7 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
         if (error == GLES20.GL_NO_ERROR) {
             return true;
         }
-        LimeLog.warning("Client SBS SDR model input compute " + stage + " failed: GL=0x"
+        LimeLog.warning("Client SBS model input compute " + stage + " failed: GL=0x"
                 + Integer.toHexString(error));
         ClientSbsGlCompute.drainGlErrors();
         return false;
