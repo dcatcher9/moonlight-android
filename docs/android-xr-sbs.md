@@ -761,19 +761,18 @@ The hard signed bound is independent of strength. Moving zero translates unsatur
 placement without changing relative relief at fixed scale; adapting scale changes that relief.
 Neither the model floor nor source-time filtering guarantees invariance to arbitrary per-frame
 model gauge changes. Relief, temporal pumping and foreground framing require measured validation.
-The source-aligned `R32F` ZipDepth output feeds the raw V2 conditioner directly. Four GLES 3.1
-serial-line compute passes produce a linearly sampled `R32F` signed-parallax field. There is no
-client-only spatial prefilter or half-float staging target before subtraction against the `R32F`
-adaptive zero and coordinate conversion. The one-texel profile publishes that zero, current raw
-mean, active inverse amplitude and current readiness together; disparity never uses an unrelated
-fixed scale or a partially updated camera.
+The source-aligned `R32F` ZipDepth output feeds the raw V2 conditioner directly. The one-texel
+profile publishes the adaptive zero, raw mean, inverse amplitude and geometry readiness together.
+The shader subtracts the zero from raw depth at full Float32 precision and maps the result to
+bounded parallax.
 
-The vertical forward pass retains its RGBA32F upper/lower/raw envelope, and vertical finish writes
-the separate R32F vertical field. Horizontal forward writes the already allocated final R32F
-texture; horizontal reverse reads and writes that image in place, with each invocation owning an
-entire row. Interpass image/texture barriers remain. This reduces nominal horizontal-forward writes
-by 12 bytes per texel (2.95 MiB at `672x384`); it removes neither an allocation nor any of the four
-dispatches, and does not establish a measured speedup.
+Two GLES 3.1 dispatches condition the production fields. One 64-lane workgroup per column builds
+the vertical envelope and writes the `R32F` intermediate. One workgroup per row builds the
+horizontal majorant and writes the linearly sampled `R32F` parallax. Each lane scans a contiguous
+chunk. The workgroup merges chunk endpoints with the original repeated Float32 decay, then scans
+each chunk from its merged boundary. Shared memory holds the line scratch, and image/texture
+barriers publish each output. Fields with a dimension above 928 use the four-pass serial path
+with an `RGBA32F` vertical envelope texture.
 
 Vertical upper/lower envelopes use a step of `2/W` and combine as `0.75 * upper + 0.25 * lower`.
 The horizontal result is the least majorant `max_s(v(s) - 0.5 * |x-s| / W)`. This bound makes each

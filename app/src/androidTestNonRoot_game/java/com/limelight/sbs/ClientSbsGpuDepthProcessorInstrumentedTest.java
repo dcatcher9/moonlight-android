@@ -97,14 +97,12 @@ public final class ClientSbsGpuDepthProcessorInstrumentedTest {
 
     private static void assertFixedDisparityUniforms(ClientSbsGpuDisparityProcessor processor)
             throws Exception {
-        assertUniform(processor, "verticalForwardProgram", "uDepthTexture", 0);
-        assertUniform(processor, "verticalForwardProgram", "uProfileTexture", 1);
+        assertUniform(processor, "verticalProgram", "uDepthTexture", 0);
+        assertUniform(processor, "verticalProgram", "uProfileTexture", 1);
         assertEquals("Inverse amplitude must come from the current profile", -1,
-                GLES20.glGetUniformLocation(processorProgram(processor, "verticalForwardProgram"),
+                GLES20.glGetUniformLocation(processorProgram(processor, "verticalProgram"),
                         "uInverseRawCoordinateScale"));
-        assertUniform(processor, "verticalFinishProgram", "uEnvelopeScratch", 0);
-        assertUniform(processor, "horizontalForwardProgram", "uVerticalConditioned", 0);
-        assertUniform(processor, "horizontalFinishProgram", "uVerticalConditioned", 0);
+        assertUniform(processor, "horizontalProgram", "uVerticalConditioned", 0);
     }
 
     private static int processorProgram(Object processor, String programField) throws Exception {

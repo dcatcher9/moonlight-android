@@ -74,7 +74,7 @@ passed on each of its OpenGL and Vulkan backends. Both reports bind the same ord
 closure SHA-256 `d1893fc1233257e8a19a4a25769581713b9a94d8be9076f7b6c8dd442bee372d`
 and record source and compiled-class hashes.
 
-The GPU cases execute the real six-dispatch depth chain and the four disparity passes. They
+The GPU cases execute the real six-dispatch depth chain and the disparity conditioner. They
 cover immediate initialization, graph amplitude floors, independent P05/P95 geometry statistics,
 source-time damping/rate limits, the 250 ms boundary, invalid/repeated/regressed clocks,
 64-bit clock rollover, NaN/infinite/negative/collapsed depth and recovery, signed zero,
@@ -1628,9 +1628,9 @@ The physical-device smoke class creates real shared EGL contexts, uploads a dete
 Float32 gradient, invokes each fixed-shape ZipDepth graph through native LiteRT, waits for the
 returned GL fence, and rejects missing, non-finite, zero, or flat output. Its three graph/bucket
 tests cover `672 x 384`, `896 x 384`, and `928 x 384` through the production packed-GL native path.
-The separate disparity class compiles and dispatches the production four-pass conditioner on those
-same three shapes in a real GLES 3.1 context. Sustained streaming remains a separate acceptance
-gate.
+The disparity class compiles and dispatches the two-pass conditioner at all three shapes in a
+real GLES 3.1 context. It compares the vertical and final fields with the serial shaders and
+also exercises small fields and the four-pass path above the cooperative scan's line limit.
 
 ### Protect the installed Artemis data
 
@@ -1735,7 +1735,7 @@ A pass requires all of the following:
   for all three buckets.
 - Both slots exchange mandatory input-ready, output-ready, and final output-consumed fences without
   aliasing, reuse-before-consume, or teardown errors.
-- The dedicated disparity gate compiles and dispatches the four-pass conditioner at all three
+- The dedicated disparity gate compiles and dispatches the conditioner at all three
   production shapes without a GL error. Its repeated-dispatch timing is a hardware gate for the
   conditioner only, not full SBS composition or LiteRT inference.
 - The raw V2 state gate verifies the arithmetic raw mean, first-shot latch, ordinary within-shot
@@ -2021,6 +2021,41 @@ The production APK repeated the cold-destination measurements at 85, 121, and 15
 for the three buckets in order. The decompressed TAR bytes match the previous production
 archive byte for byte. The test artifacts are under `optimization/cold-start/` and
 `optimization/zstd-production/` in the build tree.
+
+### Cooperative disparity scan, 2026-12-02
+
+Increasing the serial shaders from 32 to 64 lanes kept their output bit-identical and raised
+median time at all three sizes. Galaxy XR did not expose `GL_NV_image_formats`, and core GLES 3.1
+does not list `RG32F` as an image-store format. Two portable 8-byte alternatives stored the
+envelopes in `RGBA16UI` as Float32 bits or in a `vec2` SSBO. Their reverse pass recomputed the raw
+candidate. Both matched bit-for-bit with 32 and 64 lanes, with no consistent speedup.
+[Supported GLES 3.1 image formats](https://registry.khronos.org/OpenGL/specs/es/3.1/es_spec_3.1.pdf#page=219)
+
+A 64-lane scan that replayed overlapping segments exactly took longer than the four serial
+passes. A prefix scan over offset-adjusted values was fast and changed Float32 rounding. Its worst
+final-field error was `1.44e-7` absolute. The production scan instead merges chunk endpoints by
+repeating the original Float32 decay before comparing extrema. The display bound lets it omit
+chunks whose decayed extrema can no longer contribute.
+
+The app's generated shaders matched both the intermediate and final stock textures bit-for-bit
+across 30 cases, including nonfinite input, signed zero, saturated cliffs, ramps and an unready
+profile. Timing includes submission through GPU completion in an offscreen EGL context. Each
+cell summarizes four block medians from two fields, with the variants run in ABBA order.
+
+| Model shape | Four serial passes | Two cooperative passes | Median reduction |
+| --- | ---: | ---: | ---: |
+| 672 × 384 | 1.158 ms | 0.882 ms | 24% |
+| 896 × 384 | 1.636 ms | 1.121 ms | 31% |
+| 928 × 384 | 1.663 ms | 1.435 ms | 14% |
+
+The two-pass path removes the full-field `RGBA32F` envelope allocation, saving 3.94–5.44 MiB
+across the three sizes. The packaged app matched the serial textures over four updates on each
+of eight sizes, including singleton dimensions, partial chunks and the large-field fallback.
+The production processor averaged 0.861, 1.032 and 1.308 ms over 20 dispatches per size. Its
+initialization took 511, 462 and 41 ms in that run. The table above compares steady-state runs.
+Live frame pacing and thermals require a separate streaming run.
+The probes, generated shaders and raw logs are under `optimization/disparity-followup/` in the
+build tree.
 
 ### Sustained production-model benchmark
 

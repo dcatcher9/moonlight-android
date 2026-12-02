@@ -127,19 +127,29 @@ public class ClientSbsComputeProgramConsistencyTest {
 
     private static List<Program> disparityPrograms() {
         List<Program> programs = new ArrayList<>();
-        Program verticalForward = new Program("verticalForwardProgram")
+        Program verticalScan = new Program("verticalProgram")
+                .dispatch("vertical envelope", "width", 64, 1)
+                .sampledAsTexture();
+        Program horizontalScan = new Program("horizontalProgram")
+                .dispatch("horizontal majorant", "height", 64, 1)
+                .sampledAsTexture();
+        Program verticalForward = new Program("verticalProgram")
                 .dispatch("vertical forward envelope", "groups(width)", 32, 1)
                 .sampledAsTexture();
         Program verticalFinish = new Program("verticalFinishProgram")
                 .dispatch("vertical reverse envelope", "groups(width)", 32, 1)
                 .sampledAsTexture();
-        Program horizontalForward = new Program("horizontalForwardProgram")
+        Program horizontalForward = new Program("horizontalProgram")
                 .dispatch("horizontal forward majorant", "groups(height)", 32, 1)
                 .sampledAsTexture();
         Program horizontalFinish = new Program("horizontalFinishProgram")
                 .dispatch("horizontal reverse majorant", "groups(height)", 32, 1)
                 .sampledAsTexture();
         for (int[] size : TENSOR_SIZES) {
+            verticalScan.sources.add(
+                    ClientSbsGpuDisparityShaders.cooperativeVertical(size[0], size[1]));
+            horizontalScan.sources.add(
+                    ClientSbsGpuDisparityShaders.cooperativeHorizontal(size[0], size[1]));
             verticalForward.sources.add(
                     ClientSbsGpuDisparityShaders.verticalForward(size[0], size[1]));
             verticalFinish.sources.add(
@@ -149,8 +159,10 @@ public class ClientSbsComputeProgramConsistencyTest {
             horizontalFinish.sources.add(
                     ClientSbsGpuDisparityShaders.horizontalFinish(size[0], size[1]));
         }
+        programs.add(verticalScan);
         programs.add(verticalForward);
         programs.add(verticalFinish);
+        programs.add(horizontalScan);
         programs.add(horizontalForward);
         programs.add(horizontalFinish);
         return programs;
@@ -378,16 +390,19 @@ public class ClientSbsComputeProgramConsistencyTest {
             }
         }
         String process = methodBody(java, "public int process(");
+        String dispatch = methodBody(java, "private void dispatch(");
+        int publication = dispatch.indexOf("glMemoryBarrier(");
+        int submission = dispatch.indexOf("GLES31.glDispatchCompute(groups, 1, 1);");
+        assertTrue(submission >= 0 && publication > submission);
         List<String> order = new ArrayList<>();
         for (Program program : programs) {
             order.add(program.stage);
-            assertDispatch(process, program);
+            assertDispatch(process, program, dispatch.substring(publication));
         }
         assertStagesInOrder(process, order);
         assertEquals(order.size(), occurrences(process, "dispatch("));
         assertEquals(32, ClientSbsGpuDisparityShaders.LOCAL_SIZE);
         assertTrue(java.contains("return (length + LOCAL_SIZE - 1) / LOCAL_SIZE;"));
-        assertTrue(java.contains("GLES31.glDispatchCompute(groups, 1, 1);"));
     }
 
     @Test
@@ -489,11 +504,12 @@ public class ClientSbsComputeProgramConsistencyTest {
         assertEquals(created, listed);
     }
 
-    /** Program handle -> names passed to requiredUniform for it. */
+    /** Program handle -> names looked up for it, including fixed samplers. */
     private static Map<String, Set<String>> javaUniformLookups(String java) {
         Map<String, Set<String>> lookups = new LinkedHashMap<>();
         Matcher matcher = Pattern.compile(
-                "requiredUniform\\(\\s*(\\w+Program),\\s*\"(\\w+)\"\\)").matcher(java);
+                "(?:requiredUniform|setSampler)\\(\\s*(\\w+Program),\\s*\"(\\w+)\"(?:, \\d+)?\\)")
+                .matcher(java);
         while (matcher.find()) {
             lookups.computeIfAbsent(matcher.group(1), key -> new LinkedHashSet<>())
                     .add(matcher.group(2));
@@ -602,6 +618,10 @@ public class ClientSbsComputeProgramConsistencyTest {
      * issued before the next dispatch covers every resource kind the program writes.
      */
     private static void assertDispatch(String method, Program program) {
+        assertDispatch(method, program, "");
+    }
+
+    private static void assertDispatch(String method, Program program, String dispatchTail) {
         int label = method.indexOf("\"" + program.stage + "\"");
         assertTrue("Missing dispatch stage " + program.stage, label >= 0);
         int call = Math.max(method.lastIndexOf("dispatch(", label),
@@ -621,7 +641,7 @@ public class ClientSbsComputeProgramConsistencyTest {
         assertEquals(program.stage, program.dispatchArguments + ",", arguments);
 
         int next = nextDispatch(method, label);
-        String after = method.substring(label, next < 0 ? method.length() : next);
+        String after = dispatchTail + method.substring(label, next < 0 ? method.length() : next);
         after = after.replace("shaderStorageBarrier()", "GL_SHADER_STORAGE_BARRIER_BIT")
                 .replace("packCompletionBarrierBits()",
                         "GL_SHADER_STORAGE_BARRIER_BIT | GL_SHADER_IMAGE_ACCESS_BARRIER_BIT")

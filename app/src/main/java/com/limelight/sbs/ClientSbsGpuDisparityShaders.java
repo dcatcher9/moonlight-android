@@ -8,8 +8,114 @@ final class ClientSbsGpuDisparityShaders {
     static final float MAX_HORIZONTAL_SLOPE = 0.5f;
     /** Lines per workgroup; the processor's dispatch count and the GLSL layout share it. */
     static final int LOCAL_SIZE = 32;
+    private static final int SCAN_LANES = 64;
+    // One line uses at most 12 bytes per sample and 16 bytes per lane in shared memory.
+    private static final int MAX_SCAN_LINE_LENGTH = 928;
 
     private ClientSbsGpuDisparityShaders() {
+    }
+
+    static boolean supportsCooperativeScan(int width, int height) {
+        return width <= MAX_SCAN_LINE_LENGTH && height <= MAX_SCAN_LINE_LENGTH;
+    }
+
+    static String cooperativeVertical(int width, int height) {
+        validateSize(width, height);
+        return header(width, height, SCAN_LANES)
+                + "uniform highp sampler2D uDepthTexture;\n"
+                + "uniform highp sampler2D uProfileTexture;\n"
+                + rawV2CandidateFunctions()
+                + cooperativeScan(true);
+    }
+
+    static String cooperativeHorizontal(int width, int height) {
+        validateSize(width, height);
+        return header(width, height, SCAN_LANES)
+                + "uniform highp sampler2D uVerticalConditioned;\n"
+                + cooperativeScan(false);
+    }
+
+    private static String cooperativeScan(boolean vertical) {
+        String coordinates = vertical ? "ivec2(line, p)" : "ivec2(p, line)";
+        return "layout(r32f, binding = 0) uniform writeonly highp image2D uOutput;\n"
+                + "const int LINE_LENGTH = " + (vertical ? "FIELD_HEIGHT" : "FIELD_WIDTH") + ";\n"
+                + "const int LANES = " + SCAN_LANES + ";\n"
+                + "const int CHUNK_LENGTH = (LINE_LENGTH + LANES - 1) / LANES;\n"
+                + "shared float samples[LINE_LENGTH];\n"
+                + "shared vec2 forward[LINE_LENGTH];\n"
+                + "shared vec4 endpoints[LANES];\n"
+                + "const vec2 EMPTY = vec2(-1e10, 1e10);\n"
+                + "void main() {\n"
+                + "  int lane = int(gl_LocalInvocationID.x);\n"
+                + "  int line = int(gl_WorkGroupID.x);\n"
+                + (vertical ? cameraReadiness() : "")
+                + "  float step = " + floatLiteral(vertical ? MAX_VERTICAL_SHEAR : MAX_HORIZONTAL_SLOPE)
+                + " / float(FIELD_WIDTH);\n"
+                + "  for (int p = lane; p < LINE_LENGTH; p += LANES) {\n"
+                + "    samples[p] = " + (vertical
+                    ? "ready ? disparityCandidate(line, p, camera.x, camera.z) : 0.0"
+                    : "texelFetch(uVerticalConditioned, " + coordinates + ", 0).r") + ";\n"
+                + "  }\n"
+                + "  barrier();\n"
+                + "  int begin = lane * CHUNK_LENGTH;\n"
+                + "  int end = min(begin + CHUNK_LENGTH, LINE_LENGTH);\n"
+                + "  vec4 edge = vec4(EMPTY, EMPTY);\n"
+                + "  if (begin < LINE_LENGTH) {\n"
+                + "    edge = vec4(vec2(samples[begin]), vec2(samples[end - 1]));\n"
+                + "    for (int p = begin + 1; p < end; p++) {\n"
+                + "      float left = samples[p];\n"
+                + "      float right = samples[end - (p - begin) - 1];\n"
+                + "      edge.x = max(left, edge.x - step);\n"
+                + (vertical ? "      edge.y = min(left, edge.y + step);\n" : "")
+                + "      edge.z = max(right, edge.z - step);\n"
+                + (vertical ? "      edge.w = min(right, edge.w + step);\n" : "")
+                + "    }\n"
+                + "  }\n"
+                + "  endpoints[lane] = edge;\n"
+                + "  barrier();\n"
+                // Both input fields are bounded by the display container. The extra 0.002
+                // covers rounding in the vertical blend and the repeated decay, so an
+                // endpoint this far away cannot win against the nearest local sample.
+                + "  int reach = int(ceil(" + floatLiteral(2 * CONTAINER_LIMIT + 0.002f) + " / step));\n"
+                + "  for (int stride = 1; stride < LANES && stride * CHUNK_LENGTH < reach; stride *= 2) {\n"
+                + "    vec4 local = endpoints[lane];\n"
+                + "    vec2 lo = lane >= stride ? endpoints[lane - stride].xy : EMPTY;\n"
+                + "    vec2 hi = lane + stride < LANES ? endpoints[lane + stride].zw : EMPTY;\n"
+                + "    vec4 incoming = vec4(lo, hi);\n"
+                // Float subtraction is monotone, so every merge can compare its local
+                // extremum with the decayed incoming one. Replaying each Float32 step
+                // preserves the serial recurrence's rounding. Once dominated, it stays so.
+                + "    for (int n = 0; n < stride * CHUNK_LENGTH; n++) {\n"
+                + "      if (!(incoming.x > local.x || incoming.z > local.z"
+                + (vertical ? " || incoming.y < local.y || incoming.w < local.w" : "") + ")) break;\n"
+                + "      incoming += vec4(-step, step, -step, step);\n"
+                + "    }\n"
+                + "    if (begin < LINE_LENGTH) {\n"
+                + "      local.xz = max(local.xz, incoming.xz);\n"
+                + (vertical ? "      local.yw = min(local.yw, incoming.yw);\n" : "")
+                + "    }\n"
+                + "    barrier();\n"
+                + "    endpoints[lane] = local;\n"
+                + "    barrier();\n"
+                + "  }\n"
+                + "  if (begin >= LINE_LENGTH) return;\n"
+                + "  vec2 f = lane == 0 ? EMPTY : endpoints[lane - 1].xy;\n"
+                + "  for (int p = begin; p < end; p++) {\n"
+                + "    f.x = max(f.x - step, samples[p]);\n"
+                + (vertical ? "    f.y = min(f.y + step, samples[p]);\n" : "")
+                + "    forward[p] = f;\n"
+                + "  }\n"
+                + "  vec2 b = lane == LANES - 1 ? EMPTY : endpoints[lane + 1].zw;\n"
+                + "  for (int p = end - 1; p >= begin; p--) {\n"
+                + "    b.x = max(b.x - step, samples[p]);\n"
+                + (vertical ? "    b.y = min(b.y + step, samples[p]);\n" : "")
+                + "    float upper = max(forward[p].x, b.x);\n"
+                + (vertical ? "    float lower = min(forward[p].y, b.y);\n"
+                    + "    float result = " + floatLiteral(VERTICAL_MAJORANT_SHARE) + " * upper + "
+                    + floatLiteral(1.0f - VERTICAL_MAJORANT_SHARE) + " * lower;\n" : "    float result = upper;\n")
+                + "    imageStore(uOutput, " + coordinates + ", vec4(result, 0.0, 0.0, 1.0));\n"
+                + "  }\n"
+                + "}\n";
     }
 
     static String verticalForward(int width, int height) {
@@ -28,12 +134,7 @@ final class ClientSbsGpuDisparityShaders {
                 + "void main() {\n"
                 + "  int x = int(gl_GlobalInvocationID.x);\n"
                 + "  if (x >= FIELD_WIDTH) return;\n"
-                + "  vec4 camera = texelFetch(uProfileTexture, ivec2(0, 0), 0);\n"
-                + "  bool ready = camera.w > 0.5\n"
-                + "      && !isnan(camera.w) && !isinf(camera.w)\n"
-                + "      && !isnan(camera.x) && !isinf(camera.x)\n"
-                + "      && !isnan(camera.z) && !isinf(camera.z)\n"
-                + "      && camera.z > 0.0;\n"
+                + cameraReadiness()
                 + "  float step = " + floatLiteral(MAX_VERTICAL_SHEAR)
                 + " / float(FIELD_WIDTH);\n"
                 + "  float candidate = ready ? disparityCandidate(x, 0, camera.x, "
@@ -144,13 +245,26 @@ final class ClientSbsGpuDisparityShaders {
     }
 
     private static String header(int width, int height) {
+        return header(width, height, LOCAL_SIZE);
+    }
+
+    private static String header(int width, int height, int localSize) {
         return "#version 310 es\n"
                 + "precision highp float;\n"
                 + "precision highp int;\n"
-                + "layout(local_size_x = " + LOCAL_SIZE
+                + "layout(local_size_x = " + localSize
                 + ", local_size_y = 1, local_size_z = 1) in;\n"
                 + "const int FIELD_WIDTH = " + width + ";\n"
                 + "const int FIELD_HEIGHT = " + height + ";\n";
+    }
+
+    private static String cameraReadiness() {
+        return "  vec4 camera = texelFetch(uProfileTexture, ivec2(0, 0), 0);\n"
+                + "  bool ready = camera.w > 0.5\n"
+                + "      && !isnan(camera.w) && !isinf(camera.w)\n"
+                + "      && !isnan(camera.x) && !isinf(camera.x)\n"
+                + "      && !isnan(camera.z) && !isinf(camera.z)\n"
+                + "      && camera.z > 0.0;\n";
     }
 
     private static String rawV2CandidateFunctions() {

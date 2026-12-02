@@ -33,14 +33,14 @@ public final class ClientSbsGpuDisparityProcessorInstrumentedTest {
     private static final int MEASURED_DISPATCHES = 20;
 
     @Test
-    public void reusedR32fScratchMatchesPriorRgbaHorizontalPassesBitForBit() throws Exception {
+    public void productionConditionerMatchesSerialPassesBitForBit() throws Exception {
         try (EglFixture ignored = EglFixture.create()) {
             int profile = createProfileTexture();
             try {
                 for (int[] size : new int[][] {
                         {1, 1}, {1, 7}, {7, 1}, {33, 17},
-                        {672, 384}, {896, 384}, {928, 384}}) {
-                    comparePriorHorizontalPasses(size[0], size[1], profile);
+                        {672, 384}, {896, 384}, {928, 384}, {929, 17}}) {
+                    compareSerialPasses(size[0], size[1], profile);
                 }
             } finally {
                 GLES20.glDeleteTextures(1, new int[] {profile}, 0);
@@ -48,11 +48,14 @@ public final class ClientSbsGpuDisparityProcessorInstrumentedTest {
         }
     }
 
-    private static void comparePriorHorizontalPasses(int width, int height, int profile)
+    private static void compareSerialPasses(int width, int height, int profile)
             throws Exception {
         int depth = createDepthTexture(width, height);
         int forwardScratch = createTexture(width, height, GLES30.GL_RGBA32F, GLES30.GL_RGBA, null);
+        int referenceVertical = createTexture(width, height, GLES30.GL_R32F, GLES30.GL_RED, null);
         int referenceOutput = createTexture(width, height, GLES30.GL_R32F, GLES30.GL_RED, null);
+        int verticalForward = createComputeProgram(ClientSbsGpuDisparityShaders.verticalForward(width, height));
+        int verticalFinish = createComputeProgram(ClientSbsGpuDisparityShaders.verticalFinish(width, height));
         // Restore only the previous production storage operations. Its recurrence, indexing,
         // boundary handling and Float32 arithmetic remain the exact production shader source.
         String oldForward = ClientSbsGpuDisparityShaders.horizontalForward(width, height)
@@ -81,10 +84,9 @@ public final class ClientSbsGpuDisparityProcessorInstrumentedTest {
         GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, readbackBuffer[0]);
         GLES30.glBufferData(GLES31.GL_SHADER_STORAGE_BUFFER, width * height * Float.BYTES,
                 null, GLES30.GL_STREAM_READ);
-        try (ClientSbsGpuDisparityProcessor processor = new ClientSbsGpuDisparityProcessor(
-                width, height, width >= 672 ? rawScaleForWidth(width) : 0.04864449f)) {
-            float inverseAmplitude = 1.0f
-                    / (width >= 672 ? rawScaleForWidth(width) : 0.04864449f);
+        float scale = (width == 672 || width == 896 || width == 928) ? rawScaleForWidth(width) : 0.04864449f;
+        try (ClientSbsGpuDisparityProcessor processor = new ClientSbsGpuDisparityProcessor(width, height, scale)) {
+            float inverseAmplitude = 1.0f / scale;
             java.lang.reflect.Field verticalField = ClientSbsGpuDisparityProcessor.class
                     .getDeclaredField("verticalTexture");
             verticalField.setAccessible(true);
@@ -115,19 +117,17 @@ public final class ClientSbsGpuDisparityProcessorInstrumentedTest {
                 int actual = processor.process(depth, profile);
                 if (frame > 0) assertEquals("Final texture allocation must be reused", previousOutput, actual);
                 previousOutput = actual;
-                dispatchReference(forward, vertical, 0, forwardScratch, GLES30.GL_RGBA32F, height);
-                dispatchReference(reverse, vertical, forwardScratch, referenceOutput, GLES30.GL_R32F, height);
-                int[] expected = readTextureWords(readback, readbackBuffer[0], referenceOutput, width, height);
-                int[] observed = readTextureWords(readback, readbackBuffer[0], actual, width, height);
-                for (int pixel = 0; pixel < expected.length; pixel++) {
-                    if (expected[pixel] != observed[pixel]) {
-                        throw new AssertionError("R32F scratch differs from prior RGBA32F at "
-                                + width + "x" + height + " frame=" + frame + " pixel=" + pixel
-                                + " expectedBits=" + expected[pixel] + " actualBits=" + observed[pixel]);
-                    }
-                    assertTrue("Published parallax must be finite",
-                            Float.isFinite(Float.intBitsToFloat(observed[pixel])));
-                }
+                dispatchReference(verticalForward, depth, "uDepthTexture", profile, "uProfileTexture",
+                        forwardScratch, GLES30.GL_RGBA32F, width);
+                dispatchReference(verticalFinish, forwardScratch, "uEnvelopeScratch", 0, null,
+                        referenceVertical, GLES30.GL_R32F, width);
+                assertSerialParity(readback, readbackBuffer[0], referenceVertical, vertical, width, height, frame);
+                dispatchReference(forward, referenceVertical, "uVerticalConditioned", 0, null,
+                        forwardScratch, GLES30.GL_RGBA32F, height);
+                dispatchReference(reverse, referenceVertical, "uVerticalConditioned", forwardScratch,
+                        "uEnvelopeScratch", referenceOutput, GLES30.GL_R32F, height);
+                int[] observed = assertSerialParity(readback, readbackBuffer[0], referenceOutput,
+                        actual, width, height, frame);
                 if (frame < 2) {
                     boolean hasStereo = false;
                     for (int word : observed) {
@@ -146,28 +146,45 @@ public final class ClientSbsGpuDisparityProcessorInstrumentedTest {
             GLES31.glBindImageTexture(0, 0, 0, false, 0, GLES31.GL_READ_ONLY, GLES30.GL_R32F);
             GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, 0);
             GLES20.glUseProgram(0);
+            GLES20.glDeleteProgram(verticalForward);
+            GLES20.glDeleteProgram(verticalFinish);
             GLES20.glDeleteProgram(forward);
             GLES20.glDeleteProgram(reverse);
             GLES20.glDeleteProgram(readback);
             GLES30.glDeleteBuffers(1, readbackBuffer, 0);
-            GLES20.glDeleteTextures(3, new int[] {depth, forwardScratch, referenceOutput}, 0);
+            GLES20.glDeleteTextures(4, new int[] {depth, forwardScratch, referenceVertical, referenceOutput}, 0);
         }
     }
 
-    private static void dispatchReference(int program, int vertical, int scratch,
-                                          int output, int format, int height) {
+    private static int[] assertSerialParity(int program, int buffer, int reference, int actual,
+                                            int width, int height, int frame) {
+        int[] expected = readTextureWords(program, buffer, reference, width, height);
+        int[] observed = readTextureWords(program, buffer, actual, width, height);
+        for (int pixel = 0; pixel < expected.length; pixel++) {
+            if (expected[pixel] != observed[pixel]) {
+                throw new AssertionError("Disparity differs from serial at " + width + "x" + height
+                        + " frame=" + frame + " pixel=" + pixel + " expectedBits=" + expected[pixel]
+                        + " actualBits=" + observed[pixel]);
+            }
+            assertTrue("Published field must be finite", Float.isFinite(Float.intBitsToFloat(observed[pixel])));
+        }
+        return observed;
+    }
+
+    private static void dispatchReference(int program, int input, String inputName, int extra,
+                                          String extraName, int output, int format, int lines) {
         GLES20.glUseProgram(program);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, vertical);
-        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uVerticalConditioned"), 0);
-        if (scratch != 0) {
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, input);
+        GLES20.glUniform1i(GLES20.glGetUniformLocation(program, inputName), 0);
+        if (extra != 0) {
             GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, scratch);
-            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, "uEnvelopeScratch"), 1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, extra);
+            GLES20.glUniform1i(GLES20.glGetUniformLocation(program, extraName), 1);
         }
         GLES31.glBindImageTexture(0, output, 0, false, 0, GLES31.GL_WRITE_ONLY, format);
         assertEquals("Reference shader image binding", GLES20.GL_NO_ERROR, GLES20.glGetError());
-        GLES31.glDispatchCompute((height + 31) / 32, 1, 1);
+        GLES31.glDispatchCompute((lines + 31) / 32, 1, 1);
         GLES31.glMemoryBarrier(GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
                 | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT);
         assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError());

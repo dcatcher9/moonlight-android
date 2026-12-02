@@ -19,10 +19,9 @@ import com.limelight.LimeLog;
  * vertical upper/lower Lipschitz envelopes and a horizontal least majorant for one unique inverse.
  * </p>
  *
- * <p>Each line is owned by one invocation and scanned serially. The largest production field is
- * only 928 by 384, so this avoids the host's Q30/chunk machinery while preserving the exact float
- * recurrences without a workgroup-boundary discontinuity. Four small compute dispatches replace a
- * per-pixel multi-root probe in the preferred renderer path.</p>
+ * <p>For production fields, one workgroup conditions each line using a prefix scan over chunk
+ * endpoints. The two dispatches preserve the serial Float32 recurrence. Larger fields use the
+ * four-pass serial scans.</p>
  */
 public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     private static final int IMAGE_BINDING = 0;
@@ -30,21 +29,17 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
 
     private final int width;
     private final int height;
+    private final boolean cooperativeScan;
     private final EGLContext ownerContext;
     private final int[] integerScratch = new int[1];
 
-    private int verticalForwardProgram;
+    private int verticalProgram;
     private int verticalFinishProgram;
-    private int horizontalForwardProgram;
+    private int horizontalProgram;
     private int horizontalFinishProgram;
     private int envelopeTexture;
     private int verticalTexture;
     private int finalTexture;
-    private int verticalForwardDepthUniform;
-    private int verticalForwardProfileUniform;
-    private int verticalFinishEnvelopeUniform;
-    private int horizontalForwardVerticalUniform;
-    private int horizontalFinishVerticalUniform;
     private boolean validateDispatches = true;
     private boolean released;
 
@@ -66,6 +61,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
 
         this.width = width;
         this.height = height;
+        cooperativeScan = ClientSbsGpuDisparityShaders.supportsCooperativeScan(width, height);
         ownerContext = currentContext;
         try {
             initializePrograms();
@@ -73,7 +69,8 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
             initializeUniforms();
             LimeLog.info("Client SBS contractive disparity: R32F " + width + "x" + height
                     + " rawScaleFloor=" + rawCoordinateScale
-                    + ", vertical=0.75/0.25@2/W horizontal=majorant@0.5/W");
+                    + ", vertical=0.75/0.25@2/W horizontal=majorant@0.5/W"
+                    + ", passes=" + (cooperativeScan ? 2 : 4));
         } catch (RuntimeException error) {
             releaseGlResourcesUnchecked();
             released = true;
@@ -95,36 +92,37 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
             ClientSbsGlCompute.drainGlErrors();
         }
         try {
-            GLES20.glUseProgram(verticalForwardProgram);
+            GLES20.glUseProgram(verticalProgram);
             bindTexture(0, depthTexture);
             bindTexture(1, profileTexture);
-            bindWriteImage(envelopeTexture, GLES30.GL_RGBA32F);
-            dispatch(groups(width), "vertical forward envelope");
-            imageToTextureBarrier();
+            if (cooperativeScan) {
+                bindWriteImage(verticalTexture, GLES30.GL_R32F);
+                dispatch(width, "vertical envelope");
+            } else {
+                bindWriteImage(envelopeTexture, GLES30.GL_RGBA32F);
+                dispatch(groups(width), "vertical forward envelope");
 
-            GLES20.glUseProgram(verticalFinishProgram);
-            bindTexture(0, envelopeTexture);
-            bindWriteImage(verticalTexture, GLES30.GL_R32F);
-            dispatch(groups(width), "vertical reverse envelope");
-            imageToTextureBarrier();
+                GLES20.glUseProgram(verticalFinishProgram);
+                bindTexture(0, envelopeTexture);
+                bindWriteImage(verticalTexture, GLES30.GL_R32F);
+                dispatch(groups(width), "vertical reverse envelope");
+            }
 
-            GLES20.glUseProgram(horizontalForwardProgram);
+            GLES20.glUseProgram(horizontalProgram);
             bindTexture(0, verticalTexture);
-            // The vertical phase needs RGB envelope scratch, but the horizontal forward
-            // phase carries only one float. Reuse final storage without another allocation.
             bindWriteImage(finalTexture, GLES30.GL_R32F);
-            dispatch(groups(height), "horizontal forward majorant");
-            imageToTextureBarrier();
+            if (cooperativeScan) {
+                dispatch(height, "horizontal majorant");
+            } else {
+                dispatch(groups(height), "horizontal forward majorant");
 
-            GLES20.glUseProgram(horizontalFinishProgram);
-            bindTexture(0, verticalTexture);
-            // Each row owner reads its forward value through imageLoad before replacing it.
-            // The original vertical candidates remain in a distinct sampled texture.
-            GLES31.glBindImageTexture(IMAGE_BINDING, finalTexture, 0, false, 0,
-                    GLES31.GL_READ_WRITE, GLES30.GL_R32F);
-            dispatch(groups(height), "horizontal reverse majorant");
-            GLES31.glMemoryBarrier(GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
-                    | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT);
+                GLES20.glUseProgram(horizontalFinishProgram);
+                // A row owner reads its forward value before replacing it. The vertical
+                // candidates remain in their own sampled texture.
+                GLES31.glBindImageTexture(IMAGE_BINDING, finalTexture, 0, false, 0,
+                        GLES31.GL_READ_WRITE, GLES30.GL_R32F);
+                dispatch(groups(height), "horizontal reverse majorant");
+            }
             checkGlError("contractive disparity publication");
             validateDispatches = false;
             return finalTexture;
@@ -159,14 +157,21 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     }
 
     private void initializePrograms() {
-        verticalForwardProgram = createComputeProgram("vertical forward envelope",
-                ClientSbsGpuDisparityShaders.verticalForward(width, height));
-        verticalFinishProgram = createComputeProgram("vertical reverse envelope",
-                ClientSbsGpuDisparityShaders.verticalFinish(width, height));
-        horizontalForwardProgram = createComputeProgram("horizontal forward majorant",
-                ClientSbsGpuDisparityShaders.horizontalForward(width, height));
-        horizontalFinishProgram = createComputeProgram("horizontal reverse majorant",
-                ClientSbsGpuDisparityShaders.horizontalFinish(width, height));
+        if (cooperativeScan) {
+            verticalProgram = createComputeProgram("vertical envelope",
+                    ClientSbsGpuDisparityShaders.cooperativeVertical(width, height));
+            horizontalProgram = createComputeProgram("horizontal majorant",
+                    ClientSbsGpuDisparityShaders.cooperativeHorizontal(width, height));
+        } else {
+            verticalProgram = createComputeProgram("vertical forward envelope",
+                    ClientSbsGpuDisparityShaders.verticalForward(width, height));
+            verticalFinishProgram = createComputeProgram("vertical reverse envelope",
+                    ClientSbsGpuDisparityShaders.verticalFinish(width, height));
+            horizontalProgram = createComputeProgram("horizontal forward majorant",
+                    ClientSbsGpuDisparityShaders.horizontalForward(width, height));
+            horizontalFinishProgram = createComputeProgram("horizontal reverse majorant",
+                    ClientSbsGpuDisparityShaders.horizontalFinish(width, height));
+        }
     }
 
     private void initializeStorage() {
@@ -175,32 +180,25 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
             throw new IllegalStateException("Disparity field " + width + "x" + height
                     + " exceeds GL_MAX_TEXTURE_SIZE " + maxTextureSize);
         }
-        envelopeTexture = createTexture(GLES30.GL_RGBA32F, GLES20.GL_NEAREST);
+        if (!cooperativeScan) {
+            envelopeTexture = createTexture(GLES30.GL_RGBA32F, GLES20.GL_NEAREST);
+        }
         verticalTexture = createTexture(GLES30.GL_R32F, GLES20.GL_NEAREST);
         finalTexture = createTexture(GLES30.GL_R32F, GLES20.GL_LINEAR);
         checkGlError("create contractive disparity storage");
     }
 
     private void initializeUniforms() {
-        verticalForwardDepthUniform = requiredUniform(
-                verticalForwardProgram, "uDepthTexture");
-        verticalForwardProfileUniform = requiredUniform(
-                verticalForwardProgram, "uProfileTexture");
-        verticalFinishEnvelopeUniform = requiredUniform(
-                verticalFinishProgram, "uEnvelopeScratch");
-        horizontalForwardVerticalUniform = requiredUniform(
-                horizontalForwardProgram, "uVerticalConditioned");
-        horizontalFinishVerticalUniform = requiredUniform(
-                horizontalFinishProgram, "uVerticalConditioned");
-
         // Programs are private to this immutable processor and are never relinked. Set fixed
         // sampler units once, without changing the caller's current program. The profile carries
         // the current adaptive zero and inverse amplitude together with its readiness bit.
-        GLES31.glProgramUniform1i(verticalForwardProgram, verticalForwardDepthUniform, 0);
-        GLES31.glProgramUniform1i(verticalForwardProgram, verticalForwardProfileUniform, 1);
-        GLES31.glProgramUniform1i(verticalFinishProgram, verticalFinishEnvelopeUniform, 0);
-        GLES31.glProgramUniform1i(horizontalForwardProgram, horizontalForwardVerticalUniform, 0);
-        GLES31.glProgramUniform1i(horizontalFinishProgram, horizontalFinishVerticalUniform, 0);
+        setSampler(verticalProgram, "uDepthTexture", 0);
+        setSampler(verticalProgram, "uProfileTexture", 1);
+        setSampler(horizontalProgram, "uVerticalConditioned", 0);
+        if (!cooperativeScan) {
+            setSampler(verticalFinishProgram, "uEnvelopeScratch", 0);
+            setSampler(horizontalFinishProgram, "uVerticalConditioned", 0);
+        }
         checkGlError("initialize contractive disparity uniforms");
     }
 
@@ -214,6 +212,8 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         if (validateDispatches) {
             checkGlError(stage);
         }
+        GLES31.glMemoryBarrier(GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
+                | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT);
     }
 
     private static int groups(int length) {
@@ -230,14 +230,10 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
                 GLES31.GL_WRITE_ONLY, format);
     }
 
-    private static void imageToTextureBarrier() {
-        GLES31.glMemoryBarrier(GLES31.GL_SHADER_IMAGE_ACCESS_BARRIER_BIT
-                | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT);
-    }
-
-    private static int requiredUniform(int program, String name) {
-        return ClientSbsGlCompute.requiredUniform(program, name,
+    private static void setSampler(int program, String name, int unit) {
+        int uniform = ClientSbsGlCompute.requiredUniform(program, name,
                 "Required disparity uniform was optimized out: ");
+        GLES31.glProgramUniform1i(program, uniform, unit);
     }
 
     private int getInteger(int name) {
@@ -251,8 +247,8 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     }
 
     private void releaseGlResourcesUnchecked() {
-        int[] programs = {verticalForwardProgram, verticalFinishProgram,
-                horizontalForwardProgram, horizontalFinishProgram};
+        int[] programs = {verticalProgram, verticalFinishProgram,
+                horizontalProgram, horizontalFinishProgram};
         for (int program : programs) {
             if (program != 0) {
                 GLES20.glDeleteProgram(program);
@@ -264,9 +260,9 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     }
 
     private void clearHandles() {
-        verticalForwardProgram = 0;
+        verticalProgram = 0;
         verticalFinishProgram = 0;
-        horizontalForwardProgram = 0;
+        horizontalProgram = 0;
         horizontalFinishProgram = 0;
         envelopeTexture = 0;
         verticalTexture = 0;
