@@ -2473,3 +2473,20 @@ cadence.
   HDR path. BT.2020/ST2084 must be advertised only for verified end-to-end high precision.
 - **Normal/Host modes regress:** treat it as a surface-routing or lifecycle bug. Those paths must
   not depend on Client SBS runtime availability.
+
+### Galaxy XR 4-Rooks live 4K HDR qualification, 2026-12-02
+
+On the native driver, the four-tap model-input compute path uses 8×8 workgroups for SDR and
+16×4 for HDR. It writes the same model-input format and uses the same full-resolution display
+color. The 15 natural/crop cases passed offscreen geometry screening. Dense synthetic stripe
+contrast still differs and produces larger depth errors. Section 15 records the accepted
+trade-off and the full thin-line results.
+
+A 122-second 3840×2160 ST2084 Client AI 3D switchback covered 60 Stats windows with the same
+four-projection ZipDepth graph. At thermal status 3 and roughly 30 latched FPS, the median
+window mean for `Decision read` was 6.88 ms for exact Compute and 1.20 ms for 4-Rooks. `Depth
+result age` was 24.29 and 16.41 ms respectively. Renderer output remained about 30 FPS and
+the wearer reported stable edges. No steady-window fault counter increased. The GPU timer
+underreported both model passes, so use standalone completion timing for shader cost.
+See [the ZipDepth handoff](zipdepth-client-perf-handoff.md#live-4k-hdr-result) for the full
+switchback, offscreen results and test limits.

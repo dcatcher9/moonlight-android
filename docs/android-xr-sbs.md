@@ -1279,16 +1279,18 @@ HDR model inputs:
 | 5120 × 2160 | 896 × 384 |
 | 3440 × 1440, 3840 × 1080 | 928 × 384 |
 
-The compute shader shares the fragment shader's
-source-cell taps, overlap weights, and accumulation order. On HDR input, each source cell passes
-through PQ tone mapping before its weighted sum. The compute shader converts to FP16 and rounds
-to RGBA8 to match the fragment export. An image/texture barrier publishes the target before the
-reuse classifier or tensor pack reads it. A compatible EGL context allocates immutable RGBA8
-model input targets even if the stream starts at 1080p. The renderer compiles the separate 8 × 8
-SDR and 16 × 4 HDR programs when the stream first reaches an eligible size in that context, so a
-same-context resize can activate compute on the existing targets. It selects the current input mode
-and uses the fragment path for reflected padding, other stream sizes, and compute setup or
-first-dispatch failure.
+The primary compute shader uses four bilinear OES taps in a rotated grid, with a different
+X and Y coordinate for every tap. On HDR input, each tap passes through the existing PQ tone
+mapping before the four colors are averaged. The shader keeps the FP16 and rounded RGBA8
+export. An image/texture barrier publishes the target before the reuse classifier or tensor pack
+reads it. A compatible EGL context allocates immutable RGBA8 model input targets even if the
+stream starts at 1080p. The renderer compiles the separate 8 × 8 SDR and 16 × 4 HDR programs
+when the stream first reaches an eligible size in that context, so a same-context resize can
+activate compute on the existing targets. Compute creation tries the exact area program if the
+4-Rooks program cannot compile. Reflected padding, other stream sizes, and compute setup or
+first-dispatch failure use the fragment path, with exact area weights for downsampling. The
+4-Rooks approximation applies only to the model input. The matched-color and stereo output
+paths still use the stream's decoded color.
 
 HDR presentation is negotiated and verified at runtime:
 

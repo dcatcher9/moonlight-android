@@ -141,6 +141,16 @@ final class ClientSbsShaders {
     /** Downsamples a full frame with the fragment path's per-tap color conversion and RGBA8 export. */
     static String createModelInputCompute(int width, int height, int groupWidth, int groupHeight,
                                           boolean hdr) {
+        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, false);
+    }
+
+    static String createRooksModelInputCompute(int width, int height, int groupWidth, int groupHeight,
+                                               boolean hdr) {
+        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, true);
+    }
+
+    private static String createModelInputCompute(int width, int height, int groupWidth, int groupHeight,
+                                                   boolean hdr, boolean rooks) {
         return String.join("\n",
             "#version 310 es",
             "#extension GL_OES_EGL_image_external_essl3 : require",
@@ -153,19 +163,41 @@ final class ClientSbsShaders {
             "uniform vec2 u_sourceSize;",
             "uniform vec2 u_downsampleRatio;",
             "layout(rgba8, binding=0) uniform writeonly highp image2D uTarget;",
-            (hdr ? HDR_TO_SDR_FUNCTIONS + "\n" : "") + modelInputSamplingFunctions(true, false, hdr),
+            hdr ? HDR_TO_SDR_FUNCTIONS : "",
+            rooks ? modelInputRooksSamplingFunctions(hdr) : modelInputSamplingFunctions(true, false, hdr),
             "void main() {",
             "  ivec2 targetPixel = ivec2(gl_GlobalInvocationID.xy);",
             "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
             "  vec2 sourceHi = vec2(targetPixel + ivec2(1)) * u_downsampleRatio;",
             "  if (any(greaterThanEqual(targetPixel, ivec2(" + width + ", " + height + ")))) return;",
-            "  vec3 color = sampleModelFootprint(sourceLo, sourceHi);",
+            rooks ? "  vec3 color = sampleRooks(sourceLo);"
+                    : "  vec3 color = sampleModelFootprint(sourceLo, sourceHi);",
             // Match the validated Adreno fragment export. Image-store conversion alone can
             // differ by one code and change the Float16 model's depth field.
             "  color.rg = unpackHalf2x16(packHalf2x16(color.rg));",
             "  color.b = unpackHalf2x16(packHalf2x16(vec2(color.b, 0.0))).x;",
             "  color = roundEven(clamp(color, 0.0, 1.0) * 255.0) / 255.0;",
             "  imageStore(uTarget, targetPixel, vec4(color, 1.0));",
+            "}");
+    }
+
+    private static String modelInputRooksSamplingFunctions(boolean hdr) {
+        // One tap in each quarter of both axes. At the allowlisted ratios, successive taps'
+        // bilinear support overlaps in X and Y, reducing blind gaps on single-pixel lines.
+        return String.join("\n",
+            "vec3 loadRook(vec2 pos) {",
+            "  vec2 end = max(u_sourceSize - vec2(0.5), vec2(0.5));",
+            "  vec2 logicalUv = clamp(pos, vec2(0.5), end) / u_sourceSize;",
+            "  vec2 uv = (u_TextureTransform * vec4(logicalUv, 0.0, 1.0)).xy;",
+            "  vec3 encoded = texture(u_Texture, uv).rgb;",
+            hdr ? "  return tonemapHdr(encoded);" : "  return encoded;",
+            "}",
+            "vec3 sampleRooks(vec2 lo) {",
+            "  vec3 sum = loadRook(lo + u_downsampleRatio * vec2(0.125, 0.375));",
+            "  sum += loadRook(lo + u_downsampleRatio * vec2(0.375, 0.875));",
+            "  sum += loadRook(lo + u_downsampleRatio * vec2(0.625, 0.125));",
+            "  sum += loadRook(lo + u_downsampleRatio * vec2(0.875, 0.625));",
+            "  return sum * 0.25;",
             "}");
     }
 

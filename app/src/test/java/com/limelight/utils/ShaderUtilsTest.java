@@ -126,6 +126,22 @@ public class ShaderUtilsTest {
     }
 
     @Test
+    public void rooksModelInputUsesFourTransformedTapsAndKeepsTheModelExport() {
+        for (boolean hdr : new boolean[] {false, true}) {
+            String shader = ClientSbsShaders.createRooksModelInputCompute(672, 384,
+                    hdr ? 16 : 8, hdr ? 4 : 8, hdr);
+            assertEquals(4, occurrences(shader, "loadRook(lo + u_downsampleRatio * vec2("));
+            assertEquals(hdr, shader.contains("return tonemapHdr(encoded);"));
+            assertFalse(shader.contains("sampleModelFootprint("));
+            assertTrue(shader.contains("u_TextureTransform * vec4(logicalUv, 0.0, 1.0)"));
+            assertTrue(shader.contains("return sum * 0.25;"));
+            assertTrue(shader.contains("unpackHalf2x16(packHalf2x16"));
+            assertTrue(shader.contains("roundEven(clamp(color, 0.0, 1.0) * 255.0)"));
+            assertTrue(shader.contains("imageStore(uTarget, targetPixel, vec4(color, 1.0));"));
+        }
+    }
+
+    @Test
     public void everyBucketedModelInputIsADirectFullFrameFootprintIntegral() {
         String shader = ClientSbsShaders.createModelInputFragment(true);
         assertTrue(shader.contains("vec2 sourceUv = v_TexCoord;"));

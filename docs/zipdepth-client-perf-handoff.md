@@ -1399,3 +1399,51 @@ live scene selection alongside ordinary game and desktop edges.
    quality trade-off and the exact live revision in the handoff. Commit the qualified shader,
    routing, focused tests and architecture/evaluation docs together. Restore the original APK
    after the comparison and verify its hash and the persistent app data hashes.
+
+### Live 4K HDR result
+
+The switchback build used local `moonlight-noir` at `cf278b6e` and the verified 672×384
+four-projection model. The headset first negotiated 1920×1080 for Client AI 3D, independently
+of its 4K 2D quality. The operator applied 4K in Client AI 3D. Decoder and renderer logs then
+confirmed 3840×2160, BT.2020/ST2084, HEVC Main10 and the expected OpenCL FP16 model backend.
+
+The stream recorded 60 Stats windows over 122 seconds, in exact / 4-Rooks / 4-Rooks / exact
+order. Each stable window contains only the assigned shader and no fragment fallback. The
+first two windows per leg were excluded from performance summaries. The headset wearer
+reported stable stereo edges. The synthetic dense grating was characterized offscreen.
+
+| Live metric | Exact Compute | 4-Rooks |
+| --- | ---: | ---: |
+| Decision read, median window mean / worst observed | 9.39 / 19.08 ms | 1.21 / 8.09 ms |
+| Depth result age, median window mean / worst observed | 25.45 / 40.07 ms | 17.10 / 24.71 ms |
+| LiteRT wall, median window mean / worst observed | 13.98 / 19.54 ms | 11.86 / 20.44 ms |
+| Latch / adopt / reuse / renderer output FPS, median | 24.06 / 0.98 / 22.94 / 24.00 | 29.95 / 18.44 / 11.35 / 29.94 |
+| Android thermal status range | 1–3 | 1–3 |
+
+Host frame delivery and content activity varied. The first exact leg had many reuse-only
+windows, so its depth age and LiteRT summaries use the windows with samples. At thermal state 3
+and at least 28 latched frames per second, exact and 4-Rooks both submitted about 30 FPS.
+Across those six exact and eleven 4-Rooks windows, decision read fell from 6.88 to 1.20 ms
+and depth result age fell from 24.29 to 16.41 ms. This run does not isolate a thermal improvement.
+The live `Model input GPU` timer reported roughly 0.0012–0.0015 ms with both programs. It did
+not resolve shader execution time. Use the offscreen completion timings for the shader cost
+and the measured decision read and result age for the live pipeline impact.
+
+Steady windows had zero color-slot skips, flat outputs, invalid or collapsed fields, invalid
+reuse and health readback failures. Two flat outputs occurred during the initial exact warmup
+just after the live resize. The test APK was replaced with the original package after the stream
+closed. The package and 11 persistent data file hashes were verified across restoration.
+Comparing pre-stream and post-stream hashes separately shows changes in `computers4.db` and
+`xr_current_session_settings.xml`. The restoration step preserves those session changes.
+
+The measurements and stable visual report support promoting 4-Rooks under the accepted
+Section 15 trade-off. The processor continues to use the exact area path when the Rooks program
+cannot compile. The debug-only ABBA and counters remain in the probe. Logs, model-source
+provenance and build overlay are under `optimization/oes-rooks-live/` in the build tree, in the
+`20261202-115033/` capture directory and adjoining probe files.
+
+The production package passed the JVM suite, Debug and minified Release builds, and five
+Galaxy XR checks. The two GLES checks exercised the exact reference and production 4-Rooks
+paths across SDR and HDR. Three isolated ZipDepth cases confirmed complete OpenCL delegation
+with the bundled models. Results and APK hashes are in `20261202-150254-promotion/`. That run
+restored the original APK and independently matched all 11 persistent data hashes.

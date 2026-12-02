@@ -67,13 +67,13 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
     }
 
     @Test
-    public void galaxyXrComputeMatchesFragmentAcrossHdrSwitches() {
+    public void galaxyXrExactComputeMatchesFragmentAcrossHdrSwitches() {
         assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
         try (EglFixture ignored = EglFixture.create();
              ClientSbsModelInputCompute sdr =
-                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT, false);
+                     ClientSbsModelInputCompute.createExactForCurrentContext(WIDTH, HEIGHT, false);
              ClientSbsModelInputCompute hdr =
-                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT, true)) {
+                     ClientSbsModelInputCompute.createExactForCurrentContext(WIDTH, HEIGHT, true)) {
             assertNotNull(sdr);
             assertNotNull(hdr);
             runModelInputCase(WIDTH, HEIGHT, 2560, 1440, true, false, sdr);
@@ -83,9 +83,30 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
         }
     }
 
+    @Test
+    public void galaxyXrRooksComputeRendersBothTransfers() {
+        assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
+        try (EglFixture ignored = EglFixture.create();
+             ClientSbsModelInputCompute sdr =
+                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT, false);
+             ClientSbsModelInputCompute hdr =
+                     ClientSbsModelInputCompute.createForCurrentContext(WIDTH, HEIGHT, true)) {
+            assertNotNull(sdr);
+            assertNotNull(hdr);
+            runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, false, sdr, true);
+            runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, true, hdr, true);
+        }
+    }
+
     private static void runModelInputCase(int width, int height, int sourceWidth,
                                           int sourceHeight, boolean direct, boolean hdr,
                                           ClientSbsModelInputCompute compute) {
+        runModelInputCase(width, height, sourceWidth, sourceHeight, direct, hdr, compute, false);
+    }
+
+    private static void runModelInputCase(int width, int height, int sourceWidth, int sourceHeight,
+                                          boolean direct, boolean hdr,
+                                          ClientSbsModelInputCompute compute, boolean expectApproximation) {
         int[] textures = new int[3], fbos = new int[2];
         GLES20.glGenTextures(3, textures, 0);
         GLES20.glGenFramebuffers(2, fbos, 0);
@@ -150,19 +171,33 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
             ByteBuffer first = readPixels(fbos[0], width, height);
             ByteBuffer second = readPixels(fbos[1], width, height);
             int minimum = 255, maximum = 0;
+            int differingChannels = 0;
+            int candidateMinimum = 255, candidateMaximum = 0;
             for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
                 int offset = (y * width + x) * 4;
                 for (int channel = 0; channel < 3; channel++) {
                     int value = first.get(offset + channel) & 0xff;
                     minimum = Math.min(minimum, value);
                     maximum = Math.max(maximum, value);
-                    if (first.get(offset + channel) != second.get(offset + channel)) {
-                        throw new AssertionError("Model RGB differs at " + x + "," + y
-                                + " in " + width + "x" + height + " HDR=" + hdr);
+                    int candidate = second.get(offset + channel) & 0xff;
+                    candidateMinimum = Math.min(candidateMinimum, candidate);
+                    candidateMaximum = Math.max(candidateMaximum, candidate);
+                    if (value != candidate) {
+                        differingChannels++;
+                        if (!expectApproximation) {
+                            throw new AssertionError("Model RGB differs at " + x + "," + y
+                                    + " in " + width + "x" + height + " HDR=" + hdr);
+                        }
                     }
                 }
                 assertEquals("Model-input alpha carries nothing and must be opaque", 255,
                         first.get(offset + 3) & 0xff);
+                assertEquals(255, second.get(offset + 3) & 0xff);
+            }
+            if (expectApproximation) {
+                assertTrue("Expected the sparse shader, not exact fallback", differingChannels > 0);
+                assertTrue("Sparse model RGB is empty", candidateMaximum > 32);
+                if (!hdr) assertTrue(candidateMinimum >= 31 && candidateMaximum <= 240);
             }
             // The fixture spans codes 32..239; a resized image must stay inside that range and
             // must not be black, which is what a missing source sampler would produce.

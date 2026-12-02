@@ -35,11 +35,23 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
         if (!supportsCurrentContext(width, height)) {
             return null;
         }
+        ClientSbsModelInputCompute rooks = createProgram(width, height, hdr, true);
+        return rooks != null ? rooks : createProgram(width, height, hdr, false);
+    }
+
+    static ClientSbsModelInputCompute createExactForCurrentContext(int width, int height, boolean hdr) {
+        return supportsCurrentContext(width, height) ? createProgram(width, height, hdr, false) : null;
+    }
+
+    private static ClientSbsModelInputCompute createProgram(int width, int height, boolean hdr, boolean rooks) {
         int groupWidth = hdr ? 16 : 8;
         int groupHeight = hdr ? 4 : 8;
+        String shader = rooks
+                ? ClientSbsShaders.createRooksModelInputCompute(width, height, groupWidth, groupHeight, hdr)
+                : ClientSbsShaders.createModelInputCompute(width, height, groupWidth, groupHeight, hdr);
         int program = ClientSbsGlPrograms.createComputeProgram(
-                hdr ? "HDR model input downsample" : "SDR model input downsample",
-                ClientSbsShaders.createModelInputCompute(width, height, groupWidth, groupHeight, hdr));
+                (hdr ? "HDR" : "SDR") + (rooks ? " 4-Rooks" : " exact") + " model input downsample",
+                shader);
         return program == 0 ? null
                 : new ClientSbsModelInputCompute(program, width, height, groupWidth, groupHeight);
     }
