@@ -163,8 +163,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private volatile ClientSbsFrameSlots.Lease activeColorFrameLease;
     private ClientSbsFrameSlots.Lease pendingColorFrameLease;
 
-    private int fboHandle;
-    private int fboTextureId;
+    private final int[] modelInputFramebuffers = new int[2];
+    private final int[] modelInputTextures = new int[2];
     private int warpMapFboHandle;
     private int warpMapTextureId;
     private int refinedWarpMapFboHandle;
@@ -533,7 +533,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     }
 
     /**
-     * Drops the processors' and timer's GL names without deleting them. Used when no context
+     * Drops the processors', model input targets' and timer's GL names. Used when no context
      * owning those names is current: terminal teardown and replacement-context creation.
      */
     private void abandonGpuProcessorsAfterContextLoss() {
@@ -550,6 +550,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             gpuNearReuseClassifier = null;
         }
         gpuNearReuseResetPending = false;
+        modelInputFramebuffers[0] = modelInputFramebuffers[1] = 0;
+        modelInputTextures[0] = modelInputTextures[1] = 0;
         ClientSbsGpuTimer abandonedTimer = perf.gpuTimer;
         perf.gpuTimer = null;
         if (abandonedTimer != null) {
@@ -1368,7 +1370,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         boolean colorTargetsReady = initializeColorFrameSlots();
 
         initializeWarpMapPipeline();
-        boolean modelInputTargetReady = initializeFbo();
+        boolean modelInputTargetReady = initializeModelInputTarget(0);
         boolean programsReady = simple3dProgram != 0 && modelInputProgram != 0
                 && contractiveWarpMapProgram != 0
                 && contractiveWarpMapRefinementProgram != 0
@@ -1424,7 +1426,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             gpuDisparityProcessor = null;
         }
         gpuNearReuseResetPending = false;
-        if (modelInputTargetReady) {
+        if (modelInputTargetReady && initializeModelInputTarget(1)) {
             try {
                 gpuNearReuseClassifier = new ClientSbsGpuNearReuseClassifier(
                         modelInputWidth, modelInputHeight);
@@ -2073,6 +2075,19 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         hostSourceRepeat.recordCapture(bufferSlot, frameSource.latchedSourceIdentity,
                 frameSource.videoTextureTransform);
         ClientSbsGpuNearReuseClassifier nearReuseClassifier = gpuNearReuseClassifier;
+        int modelInputTexture = modelInputTextures[0];
+        if (nearReuseClassifier != null) {
+            try {
+                modelInputTexture = nearReuseClassifier.getWritableModelInputTexture(
+                        modelInputTextures[0], modelInputTextures[1]);
+            } catch (RuntimeException error) {
+                LimeLog.warning("Client SBS model input history unavailable: " + error.getMessage());
+                closeFailedNearReuseClassifier(nearReuseClassifier);
+                nearReuseClassifier = null;
+            }
+        }
+        int modelInputFramebuffer = modelInputFramebuffers[
+                modelInputTexture == modelInputTextures[0] ? 0 : 1];
         boolean nearIdenticalCandidate = nearReuseClassifier != null
                 && nearReuseClassifier.hasCommittedInferenceHistory()
                 && hasPresentableDepth();
@@ -2097,7 +2112,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         try {
             try {
                 int inputBufferId = engine.getInputBufferId(bufferSlot);
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboHandle);
+                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, modelInputFramebuffer);
                 GLES20.glViewport(0, 0, modelInputWidth, modelInputHeight);
                 drawQuad(modelInputProgram);
                 GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
@@ -2106,7 +2121,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
 
                 if (nearReuseClassifier != null) {
                     try {
-                        nearReuseClassifier.processRendererOwnedAndPack(fboTextureId, inputBufferId,
+                        nearReuseClassifier.processRendererOwnedAndPack(modelInputTexture,
+                                inputBufferId,
                                 nearIdenticalCandidate, inferenceClaimToken, bufferSlot,
                                 colorFrameLease.getFrameSequence(),
                                 colorFrameLease.getCapturedAtNs(), lazyInputPacking);
@@ -2133,7 +2149,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                     GpuPackProgramBindings bindings = gpuPackProgramBindings;
                     GLES20.glUseProgram(modelInputPackProgram);
                     GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, fboTextureId);
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, modelInputTexture);
                     GLES20.glUniform1i(bindings.modelInputTexture, 0);
                     GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, inputBufferId);
                     GLES31.glDispatchCompute((modelInputWidth + 7) / 8,
@@ -2181,7 +2197,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                     tensorPackedByClassifier && nearIdenticalCandidate,
                     tensorPackedByClassifier ? nearIdenticalDecisionBufferId : 0,
                     tensorPackedByClassifier ? nearIdenticalDecisionByteOffset : 0,
-                    performanceEpoch, tensorPackedByClassifier && lazyInputPacking ? fboTextureId : 0);
+                    performanceEpoch,
+                    tensorPackedByClassifier && lazyInputPacking ? modelInputTexture : 0);
             if (!inferenceOwner.offerCapture(task)) {
                 // inputReadyFence was submitted after previousOutputFence on this context, so it
                 // alone covers the slot.
@@ -2512,7 +2529,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             warpMapValid = false;
             matchedOutputPresented = false;
 
-            // This copy/commit is ordered after depth postprocessing and before the output
+            // The owner commit is ordered after depth postprocessing and before the output
             // consumer fence. Only a V2-valid real inference becomes the comparison owner.
             commitActualInferenceHistory(result);
             lastModelInferenceFrameSequence = result.colorFrameLease.getFrameSequence();
@@ -2542,8 +2559,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 perf.recordDepthAdopt(pairAgeNs, result.performanceEpoch);
             }
 
-            // Keep the single-flight claim until history is committed. Otherwise N+1 could pack
-            // against the previous owner while N's copy is still absent from the renderer queue.
+            // The single-flight claim keeps N's model input alive through the worker read and
+            // prevents N+1 from selecting a target before N's history transaction is finished.
             inferenceOwner.releaseInferenceClaim(result.inferenceClaimToken);
             return true;
         } catch (Throwable error) {
@@ -2780,24 +2797,32 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         }
     }
 
-    private boolean initializeFbo() {
+    private boolean initializeModelInputTarget(int slot) {
         // This target intentionally stays RGBA8: it is the tonemapped SDR input to the selected
         // depth model, not part of the full-resolution presentation-color path.
-        fboTextureId = ClientSbsColorTargets.createTexture(
+        drainGlErrors();
+        modelInputTextures[slot] = ClientSbsColorTargets.createTexture(
                 modelInputWidth, modelInputHeight, ClientSbsColorTargets.Format.RGBA8);
-        int[] fbos = new int[1];
-        GLES20.glGenFramebuffers(1, fbos, 0);
-        fboHandle = fbos[0];
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fboHandle);
-        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, fboTextureId, 0);
-        boolean complete = fboHandle != 0 && fboTextureId != 0
+        GLES20.glGenFramebuffers(1, modelInputFramebuffers, slot);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, modelInputFramebuffers[slot]);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D, modelInputTextures[slot], 0);
+        boolean complete = modelInputFramebuffers[slot] != 0 && modelInputTextures[slot] != 0
                 && GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER)
                 == GLES20.GL_FRAMEBUFFER_COMPLETE;
-        if (!complete) {
-            LimeLog.severe("Framebuffer is not complete.");
-        }
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
-        return complete;
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        int error = GLES20.glGetError();
+        if (!complete || error != GLES20.GL_NO_ERROR) {
+            GLES20.glDeleteFramebuffers(1, modelInputFramebuffers, slot);
+            GLES20.glDeleteTextures(1, modelInputTextures, slot);
+            modelInputFramebuffers[slot] = modelInputTextures[slot] = 0;
+            drainGlErrors();
+            LimeLog.warning("Client SBS model input target " + slot
+                    + " unavailable: GL=0x" + Integer.toHexString(error));
+            return false;
+        }
+        return true;
     }
 
     private boolean initializeColorFrameSlots() {

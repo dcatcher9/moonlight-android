@@ -27,9 +27,9 @@ public class ClientSbsGpuNearReuseShadersTest {
     }
 
     @Test
-    public void fusedPassMeasuresNearIdenticalEvidenceAgainstCommittedTensorOnly() {
+    public void fusedPassMeasuresNearIdenticalEvidenceAgainstRetainedTextureOnly() {
         String shader = ClientSbsGpuNearReuseShaders.createPackAndClassify(350, 196);
-        assertTrue(shader.contains("binding = 3) readonly buffer PreviousInputTensor"));
+        assertTrue(shader.contains("uniform highp sampler2D uPreviousColor"));
         assertTrue(shader.contains("binding = 0) readonly buffer NearReuseOwner"));
         assertTrue(shader.contains("uniform int uNearIdenticalCandidate"));
         assertTrue(shader.contains("uniform uvec2 uCurrentFrameSequence"));
@@ -41,7 +41,7 @@ public class ClientSbsGpuNearReuseShadersTest {
         assertFalse(shader.contains("subtract64("));
         assertTrue(shader.contains("if (inBounds && effectiveNearIdenticalCandidate)"));
         assertTrue(shader.contains("vec3 currentRgb = tensorRgb"));
-        assertTrue(shader.contains("previousTensorValues[firstValue]"));
+        assertTrue(shader.contains("clamp(texelFetch(uPreviousColor, ivec2(point), 0).rgb"));
         assertTrue(shader.contains("const float MEDIUM_DELTA = 0.015625"));
         assertTrue(shader.contains("const float STRONG_DELTA = 0.2"));
         assertTrue(shader.contains("maxDelta >= MEDIUM_DELTA"));
@@ -55,13 +55,14 @@ public class ClientSbsGpuNearReuseShadersTest {
         int candidateBranch = shader.indexOf(
                 "if (inBounds && effectiveNearIdenticalCandidate)");
         int currentValues = shader.indexOf("vec3 currentRgb = tensorRgb", candidateBranch);
-        int previousRead = shader.indexOf("previousTensorValues[firstValue]", candidateBranch);
+        int previousRead = shader.indexOf("texelFetch(uPreviousColor, ivec2(point), 0)",
+                candidateBranch);
         int branchEnd = shader.indexOf("        }", previousRead);
         assertTrue(modelWrite >= 0 && candidateBranch > modelWrite
                 && currentValues > candidateBranch && previousRead > currentValues
                 && branchEnd > previousRead);
         assertFalse(shader.substring(0, candidateBranch).contains(
-                "previousTensorValues[firstValue]"));
+                "texelFetch(uPreviousColor"));
     }
 
     @Test
@@ -148,12 +149,13 @@ public class ClientSbsGpuNearReuseShadersTest {
 
     @Test
     public void v2ValidRealInferenceCommitsItsInputAndBecomesTheReuseOwner() {
-        String commit = ClientSbsGpuNearReuseShaders.createCommit(896, 384);
+        String commit = ClientSbsGpuNearReuseShaders.COMMIT_OWNER;
         assertTrue(commit.contains("binding = 0) buffer NearReuseOwner"));
         assertFalse(commit.contains("binding = 0) readonly buffer NearReuseOwner"));
         assertTrue(commit.contains("binding = 1) readonly buffer ProcessorState"));
-        assertTrue(commit.contains("binding = 3) writeonly buffer PreviousInputTensor"));
-        assertTrue(commit.contains("const ivec2 TENSOR_SIZE = ivec2(896, 384)"));
+        assertTrue(commit.contains("layout(local_size_x = 1)"));
+        assertFalse(commit.contains("texelFetch"));
+        assertFalse(commit.contains("previousTensorValues"));
         // The authority is the depth processor's final frame-state word: both the complete-field
         // bit and the V2 bit (noncollapsed, quantiles valid, adaptive zero/scale valid).
         assertTrue(commit.contains("const uint PROCESSOR_FRAME_STATE_WORD = "
@@ -168,38 +170,30 @@ public class ClientSbsGpuNearReuseShadersTest {
 
         int invalidBranch = commit.indexOf("if (!v2ValidField) {");
         int invalidReturn = commit.indexOf("return;", invalidBranch);
-        int tensorWrite = commit.indexOf("previousTensorValues[tensorIndex] = rgb.r");
         int ownerSequence = commit.indexOf("nearOwnerFrameSequence = uCurrentFrameSequence");
         int ownerCapture = commit.indexOf("nearOwnerCapturedAtNs = uCurrentCapturedAtNs");
         int publishBarrier = commit.indexOf("memoryBarrierBuffer()", ownerCapture);
         int ownerValid = commit.indexOf("nearOwnerValid = 1u");
         assertTrue(invalidBranch >= 0 && invalidReturn > invalidBranch
-                && tensorWrite > invalidReturn && ownerSequence > tensorWrite
+                && ownerSequence > invalidReturn
                 && ownerCapture > ownerSequence && publishBarrier > ownerCapture
                 && ownerValid > publishBarrier);
-        // Top-first RGB history comes from the retained model texture, clamped like the tensor.
-        assertTrue(commit.contains(
-                "ivec2 texturePoint = ivec2(point.x, TENSOR_SIZE.y - 1 - point.y)"));
-        assertTrue(commit.contains("clamp(texelFetch(uCurrentColor, texturePoint, 0).rgb,"));
         assertEquals(1, occurrences(commit, "nearOwnerValid = 1u"));
     }
 
     @Test
     public void invalidOrCollapsedRealInferenceCommitsNothingAndInvalidatesTheOwner() {
-        String commit = ClientSbsGpuNearReuseShaders.createCommit(672, 384);
+        String commit = ClientSbsGpuNearReuseShaders.COMMIT_OWNER;
         int invalidBranch = commit.indexOf("if (!v2ValidField) {");
         int invalidReturn = commit.indexOf("return;", invalidBranch);
         assertTrue(invalidBranch >= 0 && invalidReturn > invalidBranch);
         String rejected = commit.substring(invalidBranch, invalidReturn);
-        assertTrue(rejected.contains("if (originInvocation) nearOwnerValid = 0u;"));
-        // The rejected path touches neither the retained model input nor the owner identity.
-        assertFalse(rejected.contains("previousTensorValues"));
+        assertTrue(rejected.contains("nearOwnerValid = 0u;"));
+        // The rejected path preserves the owner identity for diagnostics.
         assertFalse(rejected.contains("nearOwnerFrameSequence"));
         assertFalse(rejected.contains("nearOwnerCapturedAtNs"));
-        assertFalse(rejected.contains("texelFetch"));
         // No write of any kind precedes the validity decision.
         String beforeDecision = commit.substring(commit.indexOf("void main()"), invalidBranch);
-        assertFalse(beforeDecision.contains("previousTensorValues["));
         assertFalse(beforeDecision.contains("nearOwnerValid ="));
         assertEquals(1, occurrences(commit, "nearOwnerValid = 0u"));
     }
@@ -209,7 +203,7 @@ public class ClientSbsGpuNearReuseShadersTest {
         String[] shaders = {
                 ClientSbsGpuNearReuseShaders.createPackAndClassify(672, 384),
                 ClientSbsGpuNearReuseShaders.createNearIdenticalResolve(672, 384),
-                ClientSbsGpuNearReuseShaders.createCommit(672, 384)
+                ClientSbsGpuNearReuseShaders.COMMIT_OWNER
         };
         for (String shader : shaders) {
             for (String removed : new String[] {
@@ -220,11 +214,6 @@ public class ClientSbsGpuNearReuseShadersTest {
                 assertFalse(removed, shader.contains(removed));
             }
         }
-    }
-
-    @Test(expected = IllegalArgumentException.class)
-    public void commitRejectsInvalidTensorShape() {
-        ClientSbsGpuNearReuseShaders.createCommit(672, -1);
     }
 
     private static int occurrences(String text, String needle) {

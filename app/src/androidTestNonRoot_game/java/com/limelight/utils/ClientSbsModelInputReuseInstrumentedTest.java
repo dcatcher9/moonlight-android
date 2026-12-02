@@ -158,9 +158,9 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                      new ClientSbsGpuNearReuseClassifier(WIDTH, HEIGHT);
              ClientSbsGpuDepthProcessor depth = new ClientSbsGpuDepthProcessor(
                      WIDTH, HEIGHT, WIDTH / (float) HEIGHT, false, 0.05f)) {
-            int[] textures = new int[2], fbos = new int[1], buffers = new int[2];
-            GLES20.glGenTextures(2, textures, 0);
-            GLES20.glGenFramebuffers(1, fbos, 0);
+            int[] textures = new int[3], fbos = new int[2], buffers = new int[2];
+            GLES20.glGenTextures(textures.length, textures, 0);
+            GLES20.glGenFramebuffers(fbos.length, fbos, 0);
             GLES30.glGenBuffers(2, buffers, 0);
             int program = createProgram(ShaderUtils.VERTEX_SHADER,
                     ClientSbsShaders.createModelInputFragment(true));
@@ -170,15 +170,17 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
             sourceTexture.setDefaultBufferSize(SOURCE_WIDTH, SOURCE_HEIGHT);
             Surface sourceSurface = new Surface(sourceTexture);
             try {
-                GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[1]);
-                textureParameters(GLES20.GL_TEXTURE_2D);
-                GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8,
-                        WIDTH, HEIGHT, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
-                GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[0]);
-                GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,
-                        GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, textures[1], 0);
-                assertEquals(GLES20.GL_FRAMEBUFFER_COMPLETE,
-                        GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER));
+                for (int slot = 0; slot < fbos.length; slot++) {
+                    GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textures[slot + 1]);
+                    textureParameters(GLES20.GL_TEXTURE_2D);
+                    GLES30.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES30.GL_RGBA8,
+                            WIDTH, HEIGHT, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+                    GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, fbos[slot]);
+                    GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER,
+                            GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, textures[slot + 1], 0);
+                    assertEquals(GLES20.GL_FRAMEBUFFER_COMPLETE,
+                            GLES20.glCheckFramebufferStatus(GLES20.GL_FRAMEBUFFER));
+                }
                 GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, buffers[0]);
                 GLES30.glBufferData(GLES31.GL_SHADER_STORAGE_BUFFER,
                         WIDTH * HEIGHT * 3 * Float.BYTES, null, GLES30.GL_DYNAMIC_DRAW);
@@ -195,6 +197,8 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                 // Frame 1: a real inference with a usable raw field commits its input and
                 // becomes the owner. Its eagerly packed tensor is the rendered RGB, top-first.
                 latch(sourceSurface, sourceTexture, false, transform);
+                assertEquals(textures[1], classifier.getWritableModelInputTexture(
+                        textures[1], textures[2]));
                 draw(program, textures[0], fbos[0], transform);
                 classify(classifier, textures[1], buffers[0], false, 1L, false);
                 assertEquals(ClientSbsNearIdenticalPolicy.REASON_NOT_CANDIDATE,
@@ -207,8 +211,10 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
 
                 // Frame 2: the same decoded content reuses that owner without packing.
                 latch(sourceSurface, sourceTexture, false, transform);
-                draw(program, textures[0], fbos[0], transform);
-                classify(classifier, textures[1], buffers[0], true, 2L, true);
+                assertEquals(textures[2], classifier.getWritableModelInputTexture(
+                        textures[1], textures[2]));
+                draw(program, textures[0], fbos[1], transform);
+                classify(classifier, textures[2], buffers[0], true, 2L, true);
                 assertEquals(ClientSbsNearIdenticalPolicy.REASON_REUSE,
                         readDecisionReason(classifier));
                 classifier.discardPendingFrame();
@@ -216,8 +222,10 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                 // Frame 3: a broad exposure change is rejected on content and infers. Its raw
                 // field is collapsed, so it commits nothing and invalidates the owner.
                 latch(sourceSurface, sourceTexture, true, transform);
-                draw(program, textures[0], fbos[0], transform);
-                classify(classifier, textures[1], buffers[0], true, 3L, false);
+                assertEquals(textures[2], classifier.getWritableModelInputTexture(
+                        textures[1], textures[2]));
+                draw(program, textures[0], fbos[1], transform);
+                classify(classifier, textures[2], buffers[0], true, 3L, false);
                 assertTrue(ClientSbsNearIdenticalPolicy.isContentRejectionReason(
                         readDecisionReason(classifier)));
                 uploadRawDepth(buffers[1], true);
@@ -228,6 +236,8 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                 // Frame 4: even unchanged content cannot reuse an invalidated owner. This
                 // inference has a usable field again and restores ownership with its own input.
                 latch(sourceSurface, sourceTexture, true, transform);
+                assertEquals(textures[1], classifier.getWritableModelInputTexture(
+                        textures[1], textures[2]));
                 draw(program, textures[0], fbos[0], transform);
                 classify(classifier, textures[1], buffers[0], true, 4L, false);
                 assertEquals(ClientSbsNearIdenticalPolicy.REASON_OWNER_INVALID,
@@ -239,16 +249,20 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
 
                 // Frame 5: the exposed content now matches the new owner.
                 latch(sourceSurface, sourceTexture, true, transform);
-                draw(program, textures[0], fbos[0], transform);
-                classify(classifier, textures[1], buffers[0], true, 5L, true);
+                assertEquals(textures[2], classifier.getWritableModelInputTexture(
+                        textures[1], textures[2]));
+                draw(program, textures[0], fbos[1], transform);
+                classify(classifier, textures[2], buffers[0], true, 5L, true);
                 assertEquals(ClientSbsNearIdenticalPolicy.REASON_REUSE,
                         readDecisionReason(classifier));
                 classifier.discardPendingFrame();
 
                 // Frame 6: the original content differs from that owner and must infer.
                 latch(sourceSurface, sourceTexture, false, transform);
-                draw(program, textures[0], fbos[0], transform);
-                classify(classifier, textures[1], buffers[0], true, 6L, true);
+                assertEquals(textures[2], classifier.getWritableModelInputTexture(
+                        textures[1], textures[2]));
+                draw(program, textures[0], fbos[1], transform);
+                classify(classifier, textures[2], buffers[0], true, 6L, true);
                 assertTrue(ClientSbsNearIdenticalPolicy.isContentRejectionReason(
                         readDecisionReason(classifier)));
                 classifier.discardPendingFrame();
@@ -258,8 +272,8 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                 sourceTexture.release();
                 GLES20.glDeleteProgram(program);
                 GLES30.glDeleteBuffers(2, buffers, 0);
-                GLES20.glDeleteFramebuffers(1, fbos, 0);
-                GLES20.glDeleteTextures(2, textures, 0);
+                GLES20.glDeleteFramebuffers(fbos.length, fbos, 0);
+                GLES20.glDeleteTextures(textures.length, textures, 0);
             }
         }
     }

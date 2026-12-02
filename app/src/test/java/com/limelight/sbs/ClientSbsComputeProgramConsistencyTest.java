@@ -112,14 +112,12 @@ public class ClientSbsComputeProgramConsistencyTest {
                         "tileGridWidth, tileGridHeight, 1", 16, 16);
         Program resolve = new Program("nearIdenticalResolveProgram")
                 .dispatch("resolve near-identical reuse", "1, 1, 1", 64, 1);
-        Program commit = new Program("commitProgram")
-                .dispatch("commit accepted inference input",
-                        "tilesForPixels(inputWidth), tilesForPixels(inputHeight), 1", 16, 16);
+        Program commit = new Program("commitProgram", ClientSbsGpuNearReuseShaders.COMMIT_OWNER)
+                .dispatch("commit accepted inference input", "1, 1, 1", 1, 1);
         for (int[] size : TENSOR_SIZES) {
             pack.sources.add(ClientSbsGpuNearReuseShaders.createPackAndClassify(size[0], size[1]));
             resolve.sources.add(
                     ClientSbsGpuNearReuseShaders.createNearIdenticalResolve(size[0], size[1]));
-            commit.sources.add(ClientSbsGpuNearReuseShaders.createCommit(size[0], size[1]));
         }
         programs.add(pack);
         programs.add(resolve);
@@ -276,8 +274,6 @@ public class ClientSbsComputeProgramConsistencyTest {
         blockBindings.put("NearIdenticalDecision", constants.get("DECISION_SSBO_BINDING"));
         blockBindings.put("ProcessorState", constants.get("PROCESSOR_STATE_SSBO_BINDING"));
         blockBindings.put("InputTensor", constants.get("INPUT_TENSOR_SSBO_BINDING"));
-        blockBindings.put("PreviousInputTensor",
-                constants.get("PREVIOUS_INPUT_TENSOR_SSBO_BINDING"));
         Map<String, Integer> imageBindings = new LinkedHashMap<>();
         imageBindings.put("uTileEvidence", constants.get("TILE_EVIDENCE_IMAGE_BINDING"));
         for (Program program : programs) {
@@ -303,9 +299,9 @@ public class ClientSbsComputeProgramConsistencyTest {
         assertTrue(process.contains(
                 "bindSsbo(DECISION_SSBO_BINDING, nearIdenticalDecisionBuffer);"));
         assertTrue(process.contains("bindSsbo(INPUT_TENSOR_SSBO_BINDING, packedFloatSsbo);"));
-        assertTrue(process.contains(
-                "bindSsbo(PREVIOUS_INPUT_TENSOR_SSBO_BINDING, previousInputBuffer);"));
-        assertEquals(4, occurrences(process, "bindSsbo("));
+        assertEquals(3, occurrences(process, "bindSsbo("));
+        assertTrue(process.contains("glActiveTexture(GLES20.GL_TEXTURE1);"));
+        assertTrue(process.contains("glUniform1i(packPreviousColorUniform, 1);"));
         assertEquals(2, occurrences(process,
                 "glBindImageTexture(TILE_EVIDENCE_IMAGE_BINDING, tileEvidenceTexture,"));
         assertBoundBeforeDispatch(process, "GLES31.GL_WRITE_ONLY, GLES30.GL_RGBA32UI);",
@@ -322,9 +318,7 @@ public class ClientSbsComputeProgramConsistencyTest {
         assertTrue(commit.contains("bindSsbo(OWNER_SSBO_BINDING, ownerBuffer);"));
         assertTrue(commit.contains(
                 "bindSsbo(PROCESSOR_STATE_SSBO_BINDING, processorStateBuffer);"));
-        assertTrue(commit.contains(
-                "bindSsbo(PREVIOUS_INPUT_TENSOR_SSBO_BINDING, previousInputBuffer);"));
-        assertEquals(3, occurrences(commit, "bindSsbo("));
+        assertEquals(2, occurrences(commit, "bindSsbo("));
         assertDispatch(commit, programs.get(2));
         assertEquals(1, occurrences(commit, "dispatch("));
 
@@ -342,7 +336,7 @@ public class ClientSbsComputeProgramConsistencyTest {
         }
 
         // The owner block's std430 layout matches the bytes Java allocates and clears.
-        String shader = ClientSbsGpuNearReuseShaders.createCommit(672, 384);
+        String shader = ClientSbsGpuNearReuseShaders.COMMIT_OWNER;
         int block = shader.indexOf("buffer NearReuseOwner {");
         String fields = shader.substring(block, shader.indexOf("};", block));
         int sequence = fields.indexOf("uvec2 nearOwnerFrameSequence;");

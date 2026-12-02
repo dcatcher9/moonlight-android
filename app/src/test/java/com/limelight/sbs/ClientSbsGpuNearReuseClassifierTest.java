@@ -63,14 +63,14 @@ public class ClientSbsGpuNearReuseClassifierTest {
 
         assertFalse(transaction.hasHistory());
         assertFalse(transaction.hasPendingFrame());
-        transaction.beginPendingFrame();
+        transaction.beginPendingFrame(1);
         assertTrue(transaction.hasPendingFrame());
 
         transaction.discardPendingFrame();
 
         assertFalse(transaction.hasHistory());
         assertFalse(transaction.hasPendingFrame());
-        transaction.beginPendingFrame();
+        transaction.beginPendingFrame(1);
         assertTrue(transaction.hasPendingFrame());
     }
 
@@ -79,14 +79,20 @@ public class ClientSbsGpuNearReuseClassifierTest {
         ClientSbsGpuNearReuseClassifier.FrameTransaction transaction =
                 new ClientSbsGpuNearReuseClassifier.FrameTransaction();
 
-        transaction.beginPendingFrame();
+        assertEquals(1, transaction.writableTexture(1, 2));
+        transaction.beginPendingFrame(1);
         transaction.commitAcceptedFrame();
         assertTrue(transaction.hasHistory());
         assertFalse(transaction.hasPendingFrame());
+        assertEquals(2, transaction.writableTexture(1, 2));
+        transaction.beginPendingFrame(2);
+        transaction.commitAcceptedFrame();
+        assertEquals(1, transaction.writableTexture(1, 2));
 
         transaction.reset();
         assertFalse(transaction.hasHistory());
         assertFalse(transaction.hasPendingFrame());
+        assertEquals(1, transaction.writableTexture(1, 2));
     }
 
     @Test
@@ -94,22 +100,32 @@ public class ClientSbsGpuNearReuseClassifierTest {
         ClientSbsGpuNearReuseClassifier.FrameTransaction transaction =
                 new ClientSbsGpuNearReuseClassifier.FrameTransaction();
 
-        transaction.beginPendingFrame();
+        transaction.beginPendingFrame(1);
         transaction.commitAcceptedFrame();
 
-        transaction.beginPendingFrame();
+        transaction.beginPendingFrame(2);
         transaction.discardPendingFrame();
 
         assertTrue(transaction.hasHistory());
         assertFalse(transaction.hasPendingFrame());
+        assertEquals(2, transaction.writableTexture(1, 2));
     }
 
     @Test(expected = IllegalStateException.class)
     public void rejectsOverlappingPendingFrames() {
         ClientSbsGpuNearReuseClassifier.FrameTransaction transaction =
                 new ClientSbsGpuNearReuseClassifier.FrameTransaction();
-        transaction.beginPendingFrame();
-        transaction.beginPendingFrame();
+        transaction.beginPendingFrame(1);
+        transaction.writableTexture(1, 2);
+    }
+
+    @Test(expected = IllegalArgumentException.class)
+    public void rejectsResubmittingTheRetainedTexture() {
+        ClientSbsGpuNearReuseClassifier.FrameTransaction transaction =
+                new ClientSbsGpuNearReuseClassifier.FrameTransaction();
+        transaction.beginPendingFrame(1);
+        transaction.commitAcceptedFrame();
+        transaction.beginPendingFrame(1);
     }
 
     @Test(expected = IllegalStateException.class)

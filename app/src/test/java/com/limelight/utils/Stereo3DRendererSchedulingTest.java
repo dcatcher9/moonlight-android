@@ -155,7 +155,7 @@ public class Stereo3DRendererSchedulingTest {
                 source.indexOf("private void logGlCapabilities"));
         String surfaceReplacement = source.substring(
                 source.indexOf("private void onSurfaceChangedLocked"),
-                source.indexOf("private boolean initializeFbo()"));
+                source.indexOf("private boolean initializeModelInputTarget(int slot)"));
         assertTrue(surfaceCreation.contains("frameSource.createDecoderSurface()"));
         assertTrue(surfaceReplacement.contains(
                 "frameSource.replaceDecoderSurface(requestedGeneration)"));

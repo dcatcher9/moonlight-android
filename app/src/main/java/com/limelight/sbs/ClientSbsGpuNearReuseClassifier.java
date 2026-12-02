@@ -29,7 +29,7 @@ import java.nio.ByteBuffer;
  * processor must execute in order in the same GL context.</p>
  *
  * <p>This is a renderer-owned hot path: it does not query or restore prior GL state. On return,
- * program, SSBO bindings 0/1/2/3, image binding 0, and texture unit 0's 2D binding are zero;
+ * program, SSBO bindings 0/1/2, image binding 0, and texture units 0/1's 2D bindings are zero;
  * texture unit 0 is active. No other binding is changed.</p>
  */
 public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
@@ -41,7 +41,6 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
     private static final int DECISION_SSBO_BINDING = 1;
     private static final int PROCESSOR_STATE_SSBO_BINDING = 1;
     private static final int INPUT_TENSOR_SSBO_BINDING = 2;
-    private static final int PREVIOUS_INPUT_TENSOR_SSBO_BINDING = 3;
     private static final int TILE_EVIDENCE_IMAGE_BINDING = 0;
     // std430 layout of the NearReuseOwner block in ClientSbsGpuNearReuseShaders: two uvec2
     // (8-byte aligned) followed by one uint; the block size rounds up to its 8-byte alignment.
@@ -64,20 +63,18 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
     private int nearIdenticalResolveProgram;
     private int commitProgram;
     private int ownerBuffer;
-    private int previousInputBuffer;
     private int nearIdenticalDecisionBuffer;
     private int tileEvidenceTexture;
-    private int pendingModelInputTexture;
     private long pendingFrameSequence;
     private long pendingCapturedAtNs;
     private int packColorUniform;
+    private int packPreviousColorUniform;
     private int packNearIdenticalCandidateUniform;
     private int packLazyInputPackingUniform;
     private int packFrameSequenceUniform;
     private int packCapturedAtNsUniform;
     private int commitFrameSequenceUniform;
     private int commitCapturedAtNsUniform;
-    private int commitColorUniform;
     private int nearIdenticalResolveCandidateUniform;
     private int nearIdenticalResolveDecisionWordOffsetUniform;
     private int nearIdenticalResolveTokenUniform;
@@ -117,10 +114,17 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         }
     }
 
+    /** Returns the model-input target that can be drawn without touching the retained history. */
+    public int getWritableModelInputTexture(int primaryTexture, int spareTexture) {
+        assertOwnerContext();
+        return frameTransaction.writableTexture(primaryTexture, spareTexture);
+    }
+
     /**
      * Enqueues packing and classification of one renderer-owned SDR model-input texture without
-     * waiting. A candidate is compared only with the input committed by the last accepted real
-     * inference. A successful call starts a transaction that must be finished with exactly one
+     * waiting. Use two distinct RGBA8 targets and choose the writable one before drawing. The
+     * last committed target must remain unchanged until the next commit or reset, so a candidate
+     * can sample the exact previous model input. Finish a successful transaction with exactly one
      * call to {@link #commitAcceptedFrame(int)} or {@link #discardPendingFrame()} before another
      * frame is processed.
      *
@@ -147,10 +151,10 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         int decisionByteOffset = nearIdenticalDecisionByteOffsetForSlot(decisionSlot);
         validatePackedInputBuffer(packedFloatSsbo, decisionSlot);
 
-        frameTransaction.beginPendingFrame();
+        frameTransaction.beginPendingFrame(modelInputTexture);
+        stagePendingInput(sourceFrameSequence, capturedAtNs);
         if (lazyInputPacking && !nearIdenticalCandidate) {
             // Native infers from this texture and only reads decision records for candidates.
-            stagePendingInput(modelInputTexture, sourceFrameSequence, capturedAtNs);
             return;
         }
 
@@ -163,12 +167,15 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
             bindSsbo(OWNER_SSBO_BINDING, ownerBuffer);
             bindSsbo(DECISION_SSBO_BINDING, nearIdenticalDecisionBuffer);
             bindSsbo(INPUT_TENSOR_SSBO_BINDING, packedFloatSsbo);
-            bindSsbo(PREVIOUS_INPUT_TENSOR_SSBO_BINDING, previousInputBuffer);
 
             GLES20.glUseProgram(packAndClassifyProgram);
             GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
             GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, modelInputTexture);
             GLES20.glUniform1i(packColorUniform, 0);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, effectiveNearIdenticalCandidate
+                    ? frameTransaction.historyTexture : modelInputTexture);
+            GLES20.glUniform1i(packPreviousColorUniform, 1);
             GLES20.glUniform1i(packNearIdenticalCandidateUniform,
                     effectiveNearIdenticalCandidate ? 1 : 0);
             GLES20.glUniform1i(packLazyInputPackingUniform, lazyInputPacking ? 1 : 0);
@@ -203,7 +210,6 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
             // frame still identifies the exact failing dispatch; steady state checks once here.
             checkGlError("near-reuse pack/classify pipeline");
             validateDispatchesIndividually = false;
-            stagePendingInput(modelInputTexture, sourceFrameSequence, capturedAtNs);
             submitted = true;
         } finally {
             unbindRendererOwnedState();
@@ -217,32 +223,25 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
     /**
      * Offers the pending frame as the comparison reference after its actual inference result has
      * been postprocessed. The GPU reads {@code processorStateBuffer}'s frame-state word: a
-     * V2-valid field commits the model input and becomes the reuse owner; any other field commits
-     * nothing and invalidates the owner. This method does not wait for the GPU.
+     * V2-valid field becomes the reuse owner. The CPU reserves the submitted texture in either
+     * case. If the field is invalid, the GPU clears owner eligibility before the next comparison,
+     * and neither texture can provide reusable geometry until a valid commit. Does not wait.
      */
     public void commitAcceptedFrame(int processorStateBuffer) {
         assertOwnerContext();
         frameTransaction.requirePendingFrame();
-        if (pendingModelInputTexture == 0) {
-            throw new IllegalStateException("No packed model input is pending");
-        }
         if (processorStateBuffer == 0) {
             throw new IllegalArgumentException("processorStateBuffer must be a valid GL buffer");
         }
         try {
             bindSsbo(OWNER_SSBO_BINDING, ownerBuffer);
             bindSsbo(PROCESSOR_STATE_SSBO_BINDING, processorStateBuffer);
-            bindSsbo(PREVIOUS_INPUT_TENSOR_SSBO_BINDING, previousInputBuffer);
             GLES20.glUseProgram(commitProgram);
-            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-            GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, pendingModelInputTexture);
-            GLES20.glUniform1i(commitColorUniform, 0);
             GLES30.glUniform2ui(commitFrameSequenceUniform,
                     (int) pendingFrameSequence, (int) (pendingFrameSequence >>> 32));
             GLES30.glUniform2ui(commitCapturedAtNsUniform,
                     (int) pendingCapturedAtNs, (int) (pendingCapturedAtNs >>> 32));
-            dispatch(tilesForPixels(inputWidth), tilesForPixels(inputHeight), 1,
-                    "commit accepted inference input");
+            dispatch(1, 1, 1, "commit accepted inference input");
             shaderStorageBarrier();
             checkGlError("commit accepted inference input");
         } finally {
@@ -310,12 +309,11 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
                 ClientSbsGpuNearReuseShaders.createNearIdenticalResolve(
                         inputWidth, inputHeight));
         commitProgram = createComputeProgram("commit accepted inference input",
-                ClientSbsGpuNearReuseShaders.createCommit(inputWidth, inputHeight));
+                ClientSbsGpuNearReuseShaders.COMMIT_OWNER);
     }
 
     private void initializeStorage() {
         ownerBuffer = createBuffer(OWNER_BYTES);
-        previousInputBuffer = createBuffer(inputTensorBytes);
         nearIdenticalDecisionBuffer = createBuffer(DECISION_BYTES);
         GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, 0);
         tileEvidenceTexture = ClientSbsGlCompute.createTexture2D(tileGridWidth, tileGridHeight,
@@ -327,6 +325,7 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
 
     private void initializeUniforms() {
         packColorUniform = requiredUniform(packAndClassifyProgram, "uCurrentColor");
+        packPreviousColorUniform = requiredUniform(packAndClassifyProgram, "uPreviousColor");
         packNearIdenticalCandidateUniform = requiredUniform(
                 packAndClassifyProgram, "uNearIdenticalCandidate");
         packLazyInputPackingUniform = requiredUniform(
@@ -339,7 +338,6 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
                 commitProgram, "uCurrentFrameSequence");
         commitCapturedAtNsUniform = requiredUniform(
                 commitProgram, "uCurrentCapturedAtNs");
-        commitColorUniform = requiredUniform(commitProgram, "uCurrentColor");
         nearIdenticalResolveCandidateUniform = requiredUniform(
                 nearIdenticalResolveProgram, "uNearIdenticalCandidate");
         nearIdenticalResolveDecisionWordOffsetUniform = requiredUniform(
@@ -390,15 +388,12 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         GLES30.glBufferSubData(GLES31.GL_SHADER_STORAGE_BUFFER, 0, bytes, zeros);
     }
 
-    private void stagePendingInput(int modelInputTexture, long sourceFrameSequence,
-                                   long capturedAtNs) {
-        pendingModelInputTexture = modelInputTexture;
+    private void stagePendingInput(long sourceFrameSequence, long capturedAtNs) {
         pendingFrameSequence = sourceFrameSequence;
         pendingCapturedAtNs = capturedAtNs;
     }
 
     private void clearPendingFrame() {
-        pendingModelInputTexture = 0;
         pendingFrameSequence = 0L;
         pendingCapturedAtNs = 0L;
     }
@@ -475,11 +470,11 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, OWNER_SSBO_BINDING, 0);
         GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, DECISION_SSBO_BINDING, 0);
         GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, INPUT_TENSOR_SSBO_BINDING, 0);
-        GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER,
-                PREVIOUS_INPUT_TENSOR_SSBO_BINDING, 0);
         GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, 0);
         GLES31.glBindImageTexture(TILE_EVIDENCE_IMAGE_BINDING, 0, 0, false, 0,
                 GLES31.GL_READ_ONLY, GLES30.GL_RGBA32UI);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE1);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
     }
@@ -503,7 +498,6 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         }
         int[] buffers = {
                 ownerBuffer,
-                previousInputBuffer,
                 nearIdenticalDecisionBuffer
         };
         GLES30.glDeleteBuffers(buffers.length, buffers, 0);
@@ -517,7 +511,6 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
         nearIdenticalResolveProgram = 0;
         commitProgram = 0;
         ownerBuffer = 0;
-        previousInputBuffer = 0;
         nearIdenticalDecisionBuffer = 0;
         tileEvidenceTexture = 0;
         clearPendingFrame();
@@ -528,42 +521,54 @@ public final class ClientSbsGpuNearReuseClassifier implements AutoCloseable {
 
     /** CPU-side transaction state, kept independent from GLES so its invariants are unit-testable. */
     static final class FrameTransaction {
-        private boolean pending;
-        private boolean historyOffered;
+        private int pendingTexture;
+        private int historyTexture;
 
-        void beginPendingFrame() {
-            if (pending) {
+        int writableTexture(int primaryTexture, int spareTexture) {
+            requireNoPendingFrame();
+            return historyTexture == primaryTexture ? spareTexture : primaryTexture;
+        }
+
+        void beginPendingFrame(int texture) {
+            requireNoPendingFrame();
+            if (texture == 0 || texture == historyTexture) {
+                throw new IllegalArgumentException("Model input must use the writable texture");
+            }
+            pendingTexture = texture;
+        }
+
+        private void requireNoPendingFrame() {
+            if (hasPendingFrame()) {
                 throw new IllegalStateException("A near-reuse frame is already pending");
             }
-            pending = true;
         }
 
         void commitAcceptedFrame() {
             requirePendingFrame();
-            pending = false;
-            historyOffered = true;
+            historyTexture = pendingTexture;
+            pendingTexture = 0;
         }
 
         void discardPendingFrame() {
             requirePendingFrame();
-            pending = false;
+            pendingTexture = 0;
         }
 
         void reset() {
-            pending = false;
-            historyOffered = false;
+            pendingTexture = 0;
+            historyTexture = 0;
         }
 
         boolean hasHistory() {
-            return historyOffered;
+            return historyTexture != 0;
         }
 
         boolean hasPendingFrame() {
-            return pending;
+            return pendingTexture != 0;
         }
 
         void requirePendingFrame() {
-            if (!pending) {
+            if (!hasPendingFrame()) {
                 throw new IllegalStateException("No near-reuse frame is pending");
             }
         }

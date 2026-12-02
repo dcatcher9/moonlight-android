@@ -1922,7 +1922,7 @@ lifetime under streaming, and sustained thermals require a separate live run.
 | --- | --- |
 | Persistent coherent decision buffer | Both modes read all 1,680 token-checked records correctly. Under synthetic post-fence rendering load, the persistent map and client wait took 158–168 µs median versus 43–49 µs for the existing map path. The client wait hit its 5 ms timeout 44 times in the loaded legs. Keep the existing read path. |
 | Packed RGBA8 history SSBO | Reduced history storage from 12 to 4 bytes per pixel. With `packUnorm4x8` and `unpackUnorm4x8`, the shader changed two of nine decision records per shape around the strong-delta boundary. Preserve the existing comparison semantics. |
-| Two RGBA8 history textures | The copy-free commit and retained texture sampling matched every decision and tile-evidence word over nine scenarios per shape. History commit medians fell from 0.15–0.21 ms to 0.04–0.07 ms. The probe supplied a separate, immutable reference texture. Renderer integration still needs to prove that capture, reuse, reset and teardown preserve its lifetime. |
+| Two RGBA8 history textures | The copy-free commit and retained texture sampling matched every decision and tile-evidence word over nine scenarios per shape. History commit medians fell from 0.15–0.21 ms to 0.04–0.07 ms. The probe supplied a separate, immutable reference texture. |
 | Matched-color preprocessing | With a cropped and mirrored OES fixture, the 2D path took 7.73–7.77 ms versus 3.83–3.84 ms on 4K SDR. At 1080p it accelerated the HDR-to-SDR filtering stage, while some HDR inputs differed by up to six 8-bit color codes. The fixture used 8-bit Canvas inputs and tested both RGBA8 and RGB10_A2 presentation targets. |
 | Explicit `exp2(log2(x) * c)` for PQ and sRGB | Matched all sampled model-input RGBA8 values in all nine preprocessing scenarios. Timing gains varied between repeats. Keep `pow`. |
 | Parallel raw-field resolve | Kept bit-identical raw depth and matching readiness and fault counters over eight source-timed observations per shape. The largest profile component difference was `1.49e-8`. The parallel version reduced depth-pipeline median time in both `672 x 384` and `896 x 384` repeats. Results were inconclusive at `928 x 384`. |
@@ -1935,9 +1935,36 @@ lifetime under streaming, and sustained thermals require a separate live run.
 The native probes, generated shaders, OES instrumentation results and raw logs are in
 `app/build/litert-ab-20261201/optimization/remaining/`. The model follow-up logs are under
 `optimization/projection/mirror/` and `optimization/projection/combo/` in the same build tree.
-The winning projection rewrite and
-the verified lazy classifier dispatch skip remain the only changes carried into code in this
-evaluation. The two-texture history and parallel resolve remain candidates for integration tests.
+The projection rewrite is available in the guarded generator for further qualification.
+
+#### Renderer integration
+
+The renderer branch now uses parallel raw-field resolve and reserves one of two RGBA8 targets
+as model-input history. The compiled production shaders were rerun against the serial resolve
+and Float32 history controls, with two measurements per variant in ABBA order.
+
+| Model shape | Depth pipeline serial → parallel median, ms | History commit SSBO → texture median, ms |
+| --- | --- | --- |
+| 672 × 384 | 1.276–1.570 → 0.987–0.995 | 0.143–0.168 → 0.042–0.051 |
+| 896 × 384 | 1.514–1.978 → 1.041–1.420 | 0.199–0.246 → 0.042–0.043 |
+| 928 × 384 | 1.658–1.965 → 1.263–1.360 | 0.189–0.251 → 0.042–0.043 |
+
+The raw field remained bit-identical across 24 cases, including NaN, constant-depth fields and
+fields on either side of the collapse threshold. Readiness and fault counters matched. The
+largest absolute profile component difference was `1.49e-8`. The classifier matched all eight
+decision words and every tile-evidence word in 27 threshold and validity cases. The texture
+commit changes the reservation and owner metadata without copying RGB into a Float32 SSBO.
+
+All 19 physical-device tests passed, including the decoded OES reuse path, native lazy packing,
+the three production model shapes, depth processing, disparity and offscreen stereo. The
+original app APK was restored and hash-verified, and all 11 persistent app-data hashes matched
+after excluding the update-time AndroidX profile cache.
+
+These medians measure offscreen shader submission through GPU completion. Some depth runs
+still showed long completion tails. Visible stereo, presentation pacing and sustained thermal effects
+remain unmeasured. The packaged model and LiteRT version were kept fixed for this comparison.
+The shader exports and runs are under `optimization/branch-resolve/` and
+`optimization/branch-texture-history/` in the same build tree.
 
 ### Sustained production-model benchmark
 

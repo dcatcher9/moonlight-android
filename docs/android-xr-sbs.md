@@ -576,9 +576,9 @@ Scheduling is readiness-driven rather than timer-driven:
 - The renderer submits the model-input fence before the full-resolution color copy. That lets the
   worker begin waiting on the same-slot decision while the renderer finishes capturing the matched
   color, without weakening their shared lease/generation identity.
-- The fused classifier compares clamped model RGB with the qualified near owner's Float32 input
-  history. Packing and Near comparison share the same fetched and clamped RGB
-  values. The native lazy-pack path neither writes nor reads the current tensor slot. Apollo's near bounds are
+- The fused classifier compares clamped model RGB with the qualified near owner's retained
+  RGBA8 input. Packing and Near comparison share the fetched and clamped current RGB values.
+  The native lazy-pack path neither writes nor reads the current tensor slot. Apollo's near bounds are
   literal: `16 x 16` tiles, medium absolute channel
   delta `>= 1/64`, strong delta `>= 0.20`, at most 10% medium pixels globally, at most 2.5% strong
   pixels globally, and no more than 75% strong pixels in any tile with at least 64 admitted pixels.
@@ -589,11 +589,12 @@ Scheduling is readiness-driven rather than timer-driven:
   candidate capture timestamp that does not precede the owner's. Neither elapsed age nor the
   number of intervening callbacks forces inference. Reuse never commits new model-input history
   or renews ownership.
-- A real inference whose raw field is valid for V2 (complete, finite, nonnegative, noncollapsed,
-  with a valid adaptive zero/scale) commits its model-input RGB as the comparison reference and
-  becomes the reuse owner. A real inference whose raw field is invalid or collapsed commits no
-  input history and invalidates the owner. Generation/model/input-contract reset clears both;
-  only the next V2-valid real inference restores them.
+- The renderer alternates two model-sized RGBA8 targets. Each capture draws into the target
+  outside the retained history, and the classifier samples both textures at the same coordinates.
+  A real inference reserves its target for comparison when it submits the history commit. A single
+  GPU invocation publishes the new owner only for a V2-valid depth field. Invalid or collapsed
+  depth clears owner eligibility. Discard and near reuse leave the retained target in place.
+  Generation and input-contract resets clear the owner and the retained target selection.
 - Java applies a negative-only owner-order check using the newest real-inference capture. It
   cannot authorize reuse or infer GPU owner validity from Java history presence. Native still
   authenticates a fresh decision for every candidate; an old token cannot authorize another input.
@@ -620,7 +621,7 @@ Scheduling is readiness-driven rather than timer-driven:
   ownership. It clamps RGB to `[0,1]` and flips GL row `y` to tensor row `H-1-y`, exactly like the
   eager packer. If lazy packing or the classifier is unavailable, the renderer keeps eager packing.
   The shared model texture stays immutable through worker completion and history commit/discard.
-  No extra CPU arbitration round trip was added.
+  A commit reserves that texture for comparison without a full-frame copy or a CPU readback.
 - An inferred result is adopted only after its output fence is ordered,
   depth/profile processing succeeds, and the history commit is submitted. Only then is the
   single-flight claim released and the next callback-backed frame allowed to arbitrate. This makes
@@ -815,8 +816,8 @@ its clock and presents flat. The next usable field rearms timing;
 it initializes geometry only if no camera has yet been established.
 Near-identical reuse is the
 whole-geometry freeze exception and remains subject to the fixed-owner content and validity checks
-above. An invalid or collapsed result commits no model-input history and invalidates the cached
-geometry owner, so the next accepted candidate must run real inference again.
+above. An invalid or collapsed result invalidates the cached geometry owner, so the next
+accepted candidate must run real inference again.
 
 The raw P05/P95 geometry statistics supply only the adaptive amplitude target. The client keeps
 no other normalization range, normalized depth field or temporal depth filter.
@@ -835,11 +836,12 @@ area-resized, tone-mapped SDR RGB; its alpha is opaque and unused. The model dra
 restores GL dithering so the RGBA8 reference that Near reuse compares is quantized
 deterministically.
 
-Each real inference runs six compute dispatches on the returned raw field: clear the scratch
-block; count admitted texels and reduce raw extrema and per-workgroup mean/M2 moments; bin the
-256-bin geometry histogram; resolve completeness, mean, collapse and P05/P95; write the
-source-aligned raw `R32F` field; and advance the adaptive camera and publish the profile texel.
-Near reuse dispatches none of them.
+Each real inference runs six compute dispatches on the returned raw field. The first three clear
+scratch, reduce raw extrema and per-workgroup mean/M2 moments, and fill the geometry histogram.
+The resolve workgroup merges those moments in parallel and builds the cumulative histogram in
+shared memory. One lane publishes completeness, the mean, collapse and P05/P95. The last two
+dispatches write the gated, source-aligned raw `R32F` field and publish the updated adaptive-camera
+profile. Near reuse skips all six.
 
 Validity has two levels, published as two bits of one GPU frame-state word:
 
@@ -851,10 +853,8 @@ Validity has two levels, published as two bits of one GPU frame-state word:
 Only a V2-valid field marks the profile ready and feeds reprojection. Any other field publishes
 a not-ready profile and presents current color flat; it preserves the established adaptive
 zero/scale and disarms the camera clock. An incomplete or collapsed field is also written to the
-raw depth texture as zero. The same frame-state word is the authority for comparison history: the near-reuse
-classifier's commit pass reads it on the GPU, so a V2-valid real inference commits its model
-input and becomes the reuse owner, while any other real inference commits nothing and
-invalidates the owner. No per-frame flag crosses through Java or CPU memory.
+raw depth texture as zero. The near-reuse commit reads the final frame-state word on the GPU
+to publish eligibility for the retained model-input texture.
 
 The classifier is an optional reuse component, not a depth-pipeline readiness gate. If it cannot
 be created or fails at runtime, Client SBS continues full inference and reprojection with eager

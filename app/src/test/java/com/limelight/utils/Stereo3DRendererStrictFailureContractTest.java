@@ -93,7 +93,8 @@ public class Stereo3DRendererStrictFailureContractTest {
         assertTrue(initialization.contains(
                 "near-reuse classifier unavailable; every frame "));
         assertTrue(initialization.contains("runs inference"));
-        assertTrue(initialization.contains("if (modelInputTargetReady) {"));
+        assertTrue(initialization.contains(
+                "if (modelInputTargetReady && initializeModelInputTarget(1)) {"));
         assertFalse(actualCommit.contains("resetModelOwnerTracking()"));
         assertFalse(reuseDiscard.contains("resetModelOwnerTracking()"));
     }

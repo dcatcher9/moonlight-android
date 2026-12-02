@@ -75,15 +75,13 @@ final class ClientSbsGpuNearReuseShaders {
             TILE_WORKGROUP_LAYOUT,
             "layout(rgba32ui, binding = 0) uniform writeonly highp uimage2D uTileEvidence;",
             "uniform highp sampler2D uCurrentColor;",
+            "uniform highp sampler2D uPreviousColor;",
             "uniform int uNearIdenticalCandidate;",
             "uniform int uLazyInputPacking;",
             "uniform uvec2 uCurrentFrameSequence;",
             "uniform uvec2 uCurrentCapturedAtNs;",
             "layout(std430, binding = 2) buffer InputTensor {",
             "    float tensorValues[];",
-            "};",
-            "layout(std430, binding = 3) readonly buffer PreviousInputTensor {",
-            "    float previousTensorValues[];",
             "};",
             "const uint TENSOR_WIDTH = " + tensorWidth + "u;",
             "const uint TENSOR_HEIGHT = " + tensorHeight + "u;",
@@ -127,9 +125,8 @@ final class ClientSbsGpuNearReuseShaders {
             // Compare the same local values used by eager packing. Lazy arbitration therefore
             // also avoids reading a stale tensor slot or fetching current RGB a second time.
             "        vec3 currentRgb = tensorRgb;",
-            "        vec3 previousRgb = vec3(previousTensorValues[firstValue],",
-            "                previousTensorValues[firstValue + 1u],",
-            "                previousTensorValues[firstValue + 2u]);",
+            "        vec3 previousRgb = clamp(texelFetch(uPreviousColor, ivec2(point), 0).rgb,",
+            "                vec3(0.0), vec3(1.0));",
             "        bool finitePair = !any(isnan(currentRgb)) && !any(isinf(currentRgb))",
             "                && !any(isnan(previousRgb)) && !any(isinf(previousRgb));",
             "        float maxDelta = finitePair",
@@ -299,60 +296,30 @@ final class ClientSbsGpuNearReuseShaders {
         );
     }
 
-    /**
-     * Makes an accepted real inference the comparison reference. A raw field that is not valid
-     * for V2 commits no model input and invalidates the reuse owner instead.
-     */
-    static String createCommit(int tensorWidth, int tensorHeight) {
-        if (tensorWidth <= 0 || tensorHeight <= 0) {
-            throw new IllegalArgumentException("Model input dimensions must be positive");
-        }
-        return HEADER + OWNER_WRITE + lines(
-                TILE_WORKGROUP_LAYOUT,
+    /** Publishes the retained texture's owner only when the real inference is V2-valid. */
+    static final String COMMIT_OWNER = HEADER + OWNER_WRITE + lines(
+                "layout(local_size_x = 1) in;",
                 "layout(std430, binding = 1) readonly buffer ProcessorState {",
                 "    uint processorStateWords[];",
                 "};",
-                "layout(std430, binding = 3) writeonly buffer PreviousInputTensor {",
-                "    float previousTensorValues[];",
-                "};",
-                "uniform highp sampler2D uCurrentColor;",
                 "uniform uvec2 uCurrentFrameSequence;",
                 "uniform uvec2 uCurrentCapturedAtNs;",
-                "const ivec2 TENSOR_SIZE = ivec2(" + tensorWidth + ", " + tensorHeight + ");",
                 "const uint PROCESSOR_FRAME_STATE_WORD = "
                         + ClientSbsGpuDepthProcessor.FRAME_STATE_WORD_INDEX + "u;",
                 "const uint FRAME_STATE_V2_VALID_FIELD = "
                         + (ClientSbsGpuDepthProcessor.FRAME_STATE_CURRENT_DEPTH_VALID
                         | ClientSbsGpuDepthProcessor.FRAME_STATE_CURRENT_V2_VALID) + "u;",
                 "void main() {",
-                "    ivec2 point = ivec2(gl_GlobalInvocationID.xy);",
-                "    bool originInvocation = all(equal(point, ivec2(0)));",
                 "    bool v2ValidField = (processorStateWords[PROCESSOR_FRAME_STATE_WORD]",
                 "            & FRAME_STATE_V2_VALID_FIELD) == FRAME_STATE_V2_VALID_FIELD;",
                 "    if (!v2ValidField) {",
-                // An incomplete or collapsed field cannot own cached geometry. Leave the retained
-                // model input untouched and force real inference until a V2-valid field arrives.
-                "        if (originInvocation) nearOwnerValid = 0u;",
+                "        nearOwnerValid = 0u;",
                 "        return;",
                 "    }",
-                "    if (all(lessThan(point, TENSOR_SIZE))) {",
-                "        uint tensorIndex = uint(point.y * TENSOR_SIZE.x + point.x) * 3u;",
-                // The current texture is retained through commit and supplies the same
-                // top-first RGB history with eager or native deferred tensor packing.
-                "        ivec2 texturePoint = ivec2(point.x, TENSOR_SIZE.y - 1 - point.y);",
-                "        vec3 rgb = clamp(texelFetch(uCurrentColor, texturePoint, 0).rgb,",
-                "                vec3(0.0), vec3(1.0));",
-                "        previousTensorValues[tensorIndex] = rgb.r;",
-                "        previousTensorValues[tensorIndex + 1u] = rgb.g;",
-                "        previousTensorValues[tensorIndex + 2u] = rgb.b;",
-                "    }",
-                "    if (originInvocation) {",
-                "        nearOwnerFrameSequence = uCurrentFrameSequence;",
-                "        nearOwnerCapturedAtNs = uCurrentCapturedAtNs;",
-                "        memoryBarrierBuffer();",
-                "        nearOwnerValid = 1u;",
-                "    }",
+                "    nearOwnerFrameSequence = uCurrentFrameSequence;",
+                "    nearOwnerCapturedAtNs = uCurrentCapturedAtNs;",
+                "    memoryBarrierBuffer();",
+                "    nearOwnerValid = 1u;",
                 "}"
-        );
-    }
+    );
 }
