@@ -47,15 +47,15 @@ final class ClientSbsModelManifest {
     private static final String ZIPDEPTH_BASE_STATIC_16_9_ASSET =
             "zipdepth-base-static-672x384-fp16weights.tflite.model";
     private static final String ZIPDEPTH_BASE_STATIC_16_9_SHA256 =
-            "85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d";
+            "b09b18e895fad5235f4242e985f20774942da499959bf983b275a81f922a1beb";
     private static final String ZIPDEPTH_BASE_STATIC_21_9_ASSET =
             "zipdepth-base-static-896x384-fp16weights.tflite.model";
     private static final String ZIPDEPTH_BASE_STATIC_21_9_SHA256 =
-            "65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b";
+            "bcc45536c7251805503d98343a6a799ca743e04a5a5b8968a3a00c7f69f19861";
     private static final String ZIPDEPTH_BASE_STATIC_32_9_ASSET =
             "zipdepth-base-static-928x384-fp16weights.tflite.model";
     private static final String ZIPDEPTH_BASE_STATIC_32_9_SHA256 =
-            "71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563";
+            "1b0b536db3dd481e9e1ca958783d72928f43e244d1cfa03d33963f734a1b410d";
 
     /**
      * Original ZipDepth Base graphs with the learned standard upsampler at short side 384.

@@ -43,19 +43,19 @@ public class ClientSbsModelManifestTest {
                 ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_16_9,
                 "zipdepth-base-static-672x384",
                 "zipdepth-base-static-672x384-fp16weights.tflite.model",
-                "85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d",
+                "b09b18e895fad5235f4242e985f20774942da499959bf983b275a81f922a1beb",
                 672, 384);
         assertZipDepthManifest(
                 ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_21_9,
                 "zipdepth-base-static-896x384",
                 "zipdepth-base-static-896x384-fp16weights.tflite.model",
-                "65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b",
+                "bcc45536c7251805503d98343a6a799ca743e04a5a5b8968a3a00c7f69f19861",
                 896, 384);
         assertZipDepthManifest(
                 ClientSbsModelManifest.ZIPDEPTH_BASE_STATIC_32_9,
                 "zipdepth-base-static-928x384",
                 "zipdepth-base-static-928x384-fp16weights.tflite.model",
-                "71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563",
+                "1b0b536db3dd481e9e1ca958783d72928f43e244d1cfa03d33963f734a1b410d",
                 928, 384);
     }
 

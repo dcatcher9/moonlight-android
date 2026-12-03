@@ -390,9 +390,9 @@ is aspect routing within one model family, not a user-selectable model choice.
 
 | ZipDepth target | Input/output size | Asset | SHA-256 |
 | --- | --- | --- | --- |
-| 16:9-nearest | `672 x 384` | `zipdepth-base-static-672x384-fp16weights.tflite.model` | `85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d` |
-| 21:9-nearest | `896 x 384` | `zipdepth-base-static-896x384-fp16weights.tflite.model` | `65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b` |
-| ultrawide-nearest | `928 x 384` | `zipdepth-base-static-928x384-fp16weights.tflite.model` | `71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563` |
+| 16:9-nearest | `672 x 384` | `zipdepth-base-static-672x384-fp16weights.tflite.model` | `b09b18e895fad5235f4242e985f20774942da499959bf983b275a81f922a1beb` |
+| 21:9-nearest | `896 x 384` | `zipdepth-base-static-896x384-fp16weights.tflite.model` | `bcc45536c7251805503d98343a6a799ca743e04a5a5b8968a3a00c7f69f19861` |
+| ultrawide-nearest | `928 x 384` | `zipdepth-base-static-928x384-fp16weights.tflite.model` | `1b0b536db3dd481e9e1ca958783d72928f43e244d1cfa03d33963f734a1b410d` |
 
 The XR distribution packages the three fixed-shape graphs in one standard solid family archive:
 
@@ -404,8 +404,8 @@ exploit redundancy across the three static graphs. There is no base/delta encodi
 custom model representation, or model reconstruction step. The Java manifest maps each graph to
 its TAR entry and records its expected SHA-256.
 
-The deterministic TAR/Zstandard archive is 11,419,429 bytes (10.89 MiB), SHA-256
-`a49304648d45b982415c7db6448c0b4bb78e40e043cb204f078d56fcea6a64a6`. Android stores the
+The deterministic TAR/Zstandard archive is 11,419,417 bytes (10.89 MiB), SHA-256
+`720c0811aa30312c8d991b350587632f1341827d6fccfc08d6febffce6603318`. Android stores the
 compressed asset directly. Retired DA-V2,
 MiDaS, and DepthART archives remain outside Android source sets under
 `tools/model-sources/retired-client-sbs-archives/`; they are not packaged in any APK.
@@ -421,8 +421,8 @@ Authoritative first-use initialization takes that worker-side cache lock,
 revalidates a speculatively staged file once before trusting it, prunes obsolete or incomplete
 staged graphs, and gives LiteRT the verified read-only file. The three current manifest-qualified
 aspect files remain on disk after they have been extracted; selecting A, then B, then A does not
-delete A merely because another bucket was selected. Each current file is 12,345,768 bytes, so all
-three occupy 37,037,304 bytes (35.3 MiB). Retention is a filename/manifest whitelist, not permission
+delete A merely because another bucket was selected. Each current file is 12,347,556 bytes, so all
+three occupy 37,042,668 bytes (35.3 MiB). Retention is a filename/manifest whitelist, not permission
 to trust unverified content: existing digest validation and atomic publication still apply.
 Later authoritative reuse avoids repeating an already completed digest check.
 Zstandard decompression is sequential: selecting a later TAR entry on a cold cache must
@@ -441,7 +441,8 @@ convex upsampler, not `base_npu`. Its exact tail is lowered to standard operator
 convolution is densified, and its global-context
 weighted reduction uses an algebraically equivalent 1024x/1024x scale to avoid Adreno FP16
 flush-to-zero. Four bias-free linear decoder projections run before their bilinear resize
-operators. Every graph has 163 operations. Embedded ImageNet normalization consumes the shared
+operators. Four independent nine-output mask convolutions feed the convex tail's four softmax
+groups directly. Every graph has 165 operations. Embedded ImageNet normalization consumes the shared
 raw `[0,1]` RGB input, and the output is nonnegative high-is-near relative inverse depth.
 
 All three aspect graphs use the same native path. Downsampling integrates the exact source-cell
@@ -463,11 +464,11 @@ remains available as historical evidence in `docs/client-sbs-evaluation.md`,
 `docs/client-sbs-dav2-fp16-bisect.md`, and `tools/model-sources/README.md`. Their archived model
 families are not selectable, are not fallback backends, and are not present in the APK.
 
-The original-Base ZipDepth graphs pass isolated Galaxy XR validation with 163/163
-operations in one OpenCL partition, CL/GL interop, and finite structured output. With LiteRT 2.3.0,
-controlled low-priority LiteRT median/p95 times were 8.772/9.147 ms at `672 x 384`, 11.241/11.672 ms at `896 x 384`, and
-11.604/12.000 ms at `928 x 384`; output-ready medians were 9.444, 11.930, and 12.306 ms. These are
-isolated model results, not sustained decode/reprojection or thermal qualification.
+The original-Base ZipDepth graphs pass isolated Galaxy XR validation with complete delegation
+in one OpenCL partition, CL/GL interop, and finite structured output. With LiteRT 2.3.0 Low,
+the median output-ready times for the split-mask graphs were 7.928 ms at `672 x 384`, 9.904 ms
+at `896 x 384`, and 10.226 ms at `928 x 384` in the offscreen natural-fixture comparison.
+Live decode, reprojection and thermal qualification are measured separately.
 
 Native initialization extracts and SHA-verifies the selected complete archive entry, verifies its
 fixed tensor layouts, compiles it once, and allocates two GL input/output slot pairs from those layouts.
@@ -478,9 +479,10 @@ NHWC: a debug-only half4 external-buffer probe was slightly faster but reproduci
 pixels unwritten after a fresh refill, so it failed completeness/parity and its temporary runtime
 probe has been removed. Debug and release both use the fixed Low GPU-priority hint; the former
 ADB override and async runtime probe are also retired.
-ZipDepth uses automatic internal OpenCL storage. Its execution policy is included in the
-compiler-cache namespace. The
-renderer and inference worker
+ZipDepth uses automatic internal OpenCL storage. ML Drift serializes OpenCL programs under the
+app-private code cache. The model ID, full graph SHA-256, shape, execution policy, and LiteRT
+version identify each cache. If compilation with caching fails, the worker retries without
+program caching. The renderer and inference worker
 exchange GL fences
 across shared EGL contexts; model tensors are not mapped into Java or staged through CPU memory.
 Complete one-partition OpenCL delegation is mandatory; partial delegation or CPU execution is an
@@ -1771,7 +1773,7 @@ For every mode/surface change, test:
   `LITERT_OPENCL_FP16_GL_IO`. The smoke test enforces
   `LiteRtCompiledModelIsFullyAccelerated() == true`; confirm exactly one OpenCL partition from the
   accompanying LiteRT delegate log, together with OpenCL/OpenGL interoperability, the expected
-  fixed tensor layouts, finite non-flat depth, and 163/163-operation coverage. Record archive
+  fixed tensor layouts, finite non-flat depth, and 165/165-operation coverage. Record archive
   extraction/SHA verification, compile/init, and warm invocation latency for every aspect graph.
 - All three original-Base ZipDepth graphs have passed the isolated physical-device graph gate in
   one OpenCL partition with CL/GL interop and finite structured output. Controlled low-priority

@@ -1,8 +1,9 @@
 #!/usr/bin/env python3
-"""Generate a guarded ZipDepth decoder projection candidate for device qualification."""
+"""Apply the two qualified ZipDepth graph rewrites."""
 from __future__ import annotations
 
 import argparse
+from copy import deepcopy
 import importlib.util
 import json
 import os
@@ -28,6 +29,11 @@ PROJECTION_INPUTS = {
     "169d5e8802bea9aac839df6acb4a8dd8e92a53728ea6f4e39a4baca453fd34cc": 928,
 }
 PROJECTION_PAIRS = ((111, 113), (117, 118), (122, 123), (127, 128))
+SECOND_PASS_INPUTS = {
+    "85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d": 672,
+    "65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b": 896,
+    "71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563": 928,
+}
 CPU_RANGE_NRMSE_LIMIT = 1e-6
 
 
@@ -143,6 +149,90 @@ def generate(source: bytes, expected_hash: str, final_only: bool) -> tuple[bytes
     return candidate, width
 
 
+def append_constant(model, graph, name: str, values: np.ndarray, tensor_type: int) -> int:
+    buffer = schema.BufferT()
+    buffer.data = np.frombuffer(values.tobytes(), dtype=np.uint8).copy()
+    tensor = schema.TensorT()
+    tensor.name = name
+    tensor.shape = list(values.shape)
+    tensor.type = tensor_type
+    tensor.buffer = len(model.buffers)
+    model.buffers.append(buffer)
+    graph.tensors.append(tensor)
+    return len(graph.tensors) - 1
+
+
+def split_mask(model, graph, dequantize_index: int, conv_index: int,
+               first_slice_index: int) -> None:
+    """Replace the private mask convolution and slices with four nine-channel convolutions."""
+    operators = graph.operators
+    slice_indices = range(first_slice_index, first_slice_index + 4)
+    conv = operators[conv_index]
+    image, weights, bias = map(int, conv.inputs)
+    mask, = map(int, conv.outputs)
+    dequantize = operators[dequantize_index]
+    storage = graph.tensors[int(dequantize.inputs[0])]
+    require(COMPAT.builtin_code(model, conv) == schema.BuiltinOperator.CONV_2D
+            and int(dequantize.outputs[0]) == weights
+            and storage.type == schema.TensorType.FLOAT16
+            and tuple(storage.shape) == (36, 1, 1, 8),
+            "Unexpected packed convex mask convolution")
+    consumers = COMPAT.tensor_consumers(graph)
+    require(weights not in graph.outputs and consumers.get(weights) == [conv_index]
+            and mask not in graph.outputs and consumers.get(mask) == list(slice_indices),
+            "Expected private convex mask weights and output")
+    packed = np.frombuffer(bytes(model.buffers[storage.buffer].data), dtype="<f2")
+    packed = packed.reshape(36, 1, 1, 8)
+    biases = COMPAT.constant_float32(model, graph.tensors[bias])
+    new_dequantizes, new_convs = [], []
+    for group, slice_index in enumerate(slice_indices):
+        channel_slice = operators[slice_index]
+        require(COMPAT.builtin_code(model, channel_slice) == schema.BuiltinOperator.SLICE
+                and int(channel_slice.inputs[0]) == mask
+                and np.array_equal(COMPAT.constant_int32(
+                    model, graph.tensors[int(channel_slice.inputs[1])]), [0, 0, 0, group * 9]),
+                "Unexpected convex mask slice")
+        channels = slice(group * 9, (group + 1) * 9)
+        name = f"convex_mask_group_{group}"
+        storage_index = append_constant(model, graph, name + "_fp16", packed[channels],
+                                        schema.TensorType.FLOAT16)
+        unpacked = deepcopy(graph.tensors[weights])
+        unpacked.name = name + "_weights"
+        unpacked.shape = [9, 1, 1, 8]
+        unpacked.shapeSignature = None
+        unpacked_index = len(graph.tensors)
+        graph.tensors.append(unpacked)
+        unpack = deepcopy(dequantize)
+        unpack.inputs, unpack.outputs = [storage_index], [unpacked_index]
+        new_dequantizes.append(unpack)
+        bias_index = append_constant(model, graph, name + "_bias", biases[channels],
+                                     schema.TensorType.FLOAT32)
+        projection = deepcopy(conv)
+        projection.inputs = [image, unpacked_index, bias_index]
+        projection.outputs = list(channel_slice.outputs)
+        new_convs.append(projection)
+    replacements = {dequantize_index: new_dequantizes, conv_index: new_convs}
+    graph.operators = [op for index, original in enumerate(operators)
+                       if index not in slice_indices
+                       for op in replacements.get(index, [original])]
+
+
+def generate_second_pass(source: bytes, expected_hash: str) -> tuple[bytes, int]:
+    digest = COMPAT.sha256_bytes(source)
+    require(digest == expected_hash.lower(), "Source SHA-256 mismatch")
+    require(digest in SECOND_PASS_INPUTS, "Source is not a pinned four-projection ZipDepth graph")
+    model = schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(source, 0))
+    graph, = model.subgraphs
+    require(len(graph.operators) == 163, "Unexpected four-projection operator count")
+    before = COMPAT.public_contract(model)
+    split_mask(model, graph, dequantize_index=38, conv_index=138, first_slice_index=141)
+    candidate = COMPAT.serialize_model(model)
+    after = schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(candidate, 0))
+    require(COMPAT.public_contract(after) == before and len(after.subgraphs[0].operators) == 165,
+            "Candidate changed the public tensor contract or has an unexpected operator count")
+    return candidate, SECOND_PASS_INPUTS[digest]
+
+
 def validation_inputs(width: int, rgb_paths: list[Path]) -> list[np.ndarray]:
     shape = (1, 384, width, 3)
     inputs = [np.random.default_rng(5938 + width).random(shape, dtype=np.float32)]
@@ -191,7 +281,7 @@ def validate_cpu(source: bytes, candidate: bytes, inputs: list[np.ndarray]) -> l
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--rewrite", choices=["commute-decoder-proj-low"],
+    parser.add_argument("--rewrite", choices=("commute-decoder-proj-low", "split-mask"),
                         default="commute-decoder-proj-low")
     parser.add_argument("--final-only", action="store_true")
     parser.add_argument("--source", type=Path, required=True)
@@ -203,7 +293,11 @@ def main() -> None:
     source, output = COMPAT.validate_paths(args.source, args.output)
     require(not output.exists() or args.force, "Output exists; use --force to replace after validation")
     source_bytes = source.read_bytes()
-    data, width = generate(source_bytes, args.expected_source_sha256, args.final_only)
+    if args.rewrite == "commute-decoder-proj-low":
+        data, width = generate(source_bytes, args.expected_source_sha256, args.final_only)
+    else:
+        require(not args.final_only, "--final-only requires the projection rewrite")
+        data, width = generate_second_pass(source_bytes, args.expected_source_sha256)
     inputs = validation_inputs(width, args.input_rgb)
     errors = validate_cpu(source_bytes, data, inputs)
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -218,13 +312,16 @@ def main() -> None:
             os.link(temporary, output)
     finally:
         temporary.unlink(missing_ok=True)
-    print(json.dumps({
+    graph, = schema.ModelT.InitFromObj(schema.Model.GetRootAsModel(data, 0)).subgraphs
+    report = {
         "rewrite": args.rewrite, "source_sha256": args.expected_source_sha256.lower(),
         "candidate_sha256": COMPAT.sha256_bytes(data), "output": str(output),
-        "shape": [1, 384, width, 1], "operators": 163,
-        "changed_projection_pairs": 1 if args.final_only else len(PROJECTION_PAIRS),
+        "shape": [1, 384, width, 1], "operators": len(graph.operators),
         "cpu_range_nrmse": errors, "device_qualified": False,
-    }), flush=True)
+    }
+    if args.rewrite == "commute-decoder-proj-low":
+        report["changed_projection_pairs"] = 1 if args.final_only else len(PROJECTION_PAIRS)
+    print(json.dumps(report), flush=True)
 
 
 if __name__ == "__main__":

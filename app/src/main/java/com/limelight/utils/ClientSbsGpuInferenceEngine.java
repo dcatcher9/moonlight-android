@@ -55,6 +55,8 @@ final class ClientSbsGpuInferenceEngine implements AutoCloseable {
     private static final long PROCESS_MODEL_SLOT_RETRY_MILLIS = 250L;
     private static final String PRODUCTION_COMPILER_CACHE = "client-sbs-litert-gpu";
     private static final String BENCHMARK_COMPILER_CACHE = "client-sbs-benchmark-litert-gpu";
+    // Keep in sync with the native artifacts in nonRoot_game/jniLibs.
+    private static final String PROGRAM_CACHE_VERSION = "litert-2.3.0-program-v1";
 
     private long nativeHandle;
     private volatile boolean initialized;
@@ -207,9 +209,10 @@ final class ClientSbsGpuInferenceEngine implements AutoCloseable {
 
     static String compilerCacheDirectoryName(ClientSbsModelManifest manifest) {
         return manifest.getId() + '-'
-                + manifest.getAssetSha256().substring(0, 12) + '-'
+                + manifest.getAssetSha256() + '-'
                 + manifest.getInputWidth() + 'x' + manifest.getInputHeight() + '-'
-                + manifest.getGpuExecutionPolicy().getCompilerCacheSuffix();
+                + manifest.getGpuExecutionPolicy().getCompilerCacheSuffix() + '-'
+                + PROGRAM_CACHE_VERSION;
     }
 
     /** Must be called while the renderer's GLES context is current. */
@@ -351,12 +354,14 @@ final class ClientSbsGpuInferenceEngine implements AutoCloseable {
         File cacheRoot = new File(codeCacheRoot, compilerCacheName);
         // Compute precision is part of the key, so a model can never reuse an artifact compiled
         // under a different policy. Both policies let LiteRT choose internal tensor storage.
-        if (PRODUCTION_COMPILER_CACHE.equals(compilerCacheName)
-                && ClientSbsModelManifest.isProduction(manifest)) {
+        boolean productionCache = PRODUCTION_COMPILER_CACHE.equals(compilerCacheName)
+                && ClientSbsModelManifest.isProduction(manifest);
+        if (productionCache) {
             pruneRetiredProductionCompilerCaches(codeCacheRoot, cacheRoot);
         }
         File cacheDirectory = new File(cacheRoot, compilerCacheDirectoryName(manifest));
-        if (!cacheDirectory.isDirectory() && !cacheDirectory.mkdirs()) {
+        boolean cacheAvailable = cacheDirectory.isDirectory() || cacheDirectory.mkdirs();
+        if (!cacheAvailable) {
             LimeLog.warning("Unable to create LiteRT GPU cache directory");
         }
 
@@ -378,6 +383,7 @@ final class ClientSbsGpuInferenceEngine implements AutoCloseable {
                         modelFile.length(),
                         runtimeContext.getApplicationInfo().nativeLibraryDir,
                         cacheDirectory.getAbsolutePath(),
+                        productionCache && cacheAvailable && !enableDiagnosticProfiling,
                         manifest.getGpuExecutionPolicy().forcesFp32Compute(),
                         manifest.getInputWidth(), manifest.getInputHeight(),
                         manifest.getInputTensor().getChannels(),
@@ -825,6 +831,7 @@ final class ClientSbsGpuInferenceEngine implements AutoCloseable {
     private static native boolean nativeInitialize(long handle, int modelFd,
                                                     long modelOffset, long modelLength,
                                                     String nativeLibraryDir, String cacheDir,
+                                                    boolean enableProgramCache,
                                                     boolean forceGpuFp32Compute,
                                                     int inputWidth, int inputHeight,
                                                     int inputChannels,

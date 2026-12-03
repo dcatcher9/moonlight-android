@@ -324,7 +324,8 @@ static jstring new_diagnostic_report(JNIEnv* env, const char* report) {
     return (*env)->NewStringUTF(env, report == NULL ? "" : report);
 }
 
-static bool add_gpu_options(ClientSbsGpuEngine* engine, bool force_fp32_compute) {
+static bool add_gpu_options(ClientSbsGpuEngine* engine, bool force_fp32_compute,
+                            bool enable_program_cache) {
     // LiteRT's GPU option helper symbols are not exported by the shipped Android runtime, but
     // the generic opaque-options ABI is. The payload syntax is the exact TOML emitted by
     // LrtGetOpaqueGpuOptionsData(). Keep public tensors in packed Float32 NHWC. LiteRT performs
@@ -339,22 +340,38 @@ static bool add_gpu_options(ClientSbsGpuEngine* engine, bool force_fp32_compute)
     const int precision = force_fp32_compute
             ? kLiteRtDelegatePrecisionFp32
             : kLiteRtDelegatePrecisionFp16;
-    char options_toml[320];
+    const char* cache_key = strrchr(engine->cache_dir, '/');
+    cache_key = cache_key != NULL ? cache_key + 1 : engine->cache_dir;
+    // Android app-private absolute paths and our versioned cache key are plain TOML strings.
+    // If that assumption ever fails, keep the ordinary compilation path available.
+    enable_program_cache = enable_program_cache && cache_key[0] != '\0'
+            && strpbrk(engine->cache_dir, "\"\\\r\n\t") == NULL;
+    size_t options_size = 320 + (enable_program_cache
+            ? strlen(engine->cache_dir) + strlen(cache_key) : 0);
+    char* payload = malloc(options_size);
+    if (payload == NULL) {
+        set_error(engine, "Unable to allocate LiteRT GPU options");
+        return false;
+    }
     int options_length = snprintf(
-            options_toml, sizeof(options_toml),
+            payload, options_size,
             "external_tensors_mode = false\n"
             "backend = 1\n"
             "precision = %d\n"
             "priority = %d\n",
             precision,
             CLIENT_SBS_GPU_PRIORITY_LOW);
-    if (options_length < 0 || (size_t) options_length >= sizeof(options_toml)) {
-        set_error(engine, "Unable to format LiteRT GPU options");
-        return false;
+    if (options_length >= 0 && (size_t) options_length < options_size && enable_program_cache) {
+        int cache_length = snprintf(payload + options_length, options_size - (size_t) options_length,
+                                    "serialize_program_cache = true\n"
+                                    "serialization_dir = \"%s\"\n"
+                                    "model_cache_key = \"%s\"\n",
+                                    engine->cache_dir, cache_key);
+        options_length = cache_length < 0 ? -1 : options_length + cache_length;
     }
-    char* payload = strdup(options_toml);
-    if (payload == NULL) {
-        set_error(engine, "Unable to allocate LiteRT GPU options");
+    if (options_length < 0 || (size_t) options_length >= options_size) {
+        free(payload);
+        set_error(engine, "Unable to format LiteRT GPU options");
         return false;
     }
 
@@ -371,9 +388,22 @@ static bool add_gpu_options(ClientSbsGpuEngine* engine, bool force_fp32_compute)
         return check_status(engine, status, "LiteRtAddOpaqueOptions(gpu)");
     }
     LOGI("GPU options: OpenCL %s compute, low priority hint, automatic internal storage, "
-         "packed Float32 GL tensors",
-         precision == kLiteRtDelegatePrecisionFp32 ? "FP32" : "FP16");
+         "packed Float32 GL tensors, program cache %s",
+         precision == kLiteRtDelegatePrecisionFp32 ? "FP32" : "FP16",
+         enable_program_cache ? "enabled" : "disabled");
     return true;
+}
+
+static bool compile_model(ClientSbsGpuEngine* engine, bool force_fp32_compute,
+                          bool diagnostic_profiling, bool enable_program_cache) {
+    return check_status(engine, LiteRtCreateOptions(&engine->options), "LiteRtCreateOptions")
+            && add_gpu_options(engine, force_fp32_compute, enable_program_cache)
+            && add_runtime_profiling_options(engine, diagnostic_profiling)
+            && check_status(engine, LiteRtSetOptionsHardwareAccelerators(
+                    engine->options, kLiteRtHwAcceleratorGpu),
+                    "LiteRtSetOptionsHardwareAccelerators")
+            && check_status(engine, LiteRtCreateCompiledModel(engine->environment, engine->model,
+                    engine->options, &engine->compiled_model), "LiteRtCreateCompiledModel");
 }
 
 static bool requirement_supports_gl_buffer(
@@ -777,7 +807,7 @@ JNIEXPORT jboolean JNICALL
 Java_com_limelight_utils_ClientSbsGpuInferenceEngine_nativeInitialize(
         JNIEnv* env, jclass clazz, jlong handle, jint model_fd,
         jlong model_offset, jlong model_length, jstring native_library_dir,
-        jstring cache_dir,
+        jstring cache_dir, jboolean enable_program_cache,
         jboolean force_gpu_fp32_compute,
         jint input_width, jint input_height, jint input_channels,
         jint output_width, jint output_height, jint output_channels,
@@ -859,23 +889,31 @@ Java_com_limelight_utils_ClientSbsGpuInferenceEngine_nativeInitialize(
                                               (size_t) model_offset,
                                               (size_t) model_length,
                                               &engine->model),
-                      "LiteRtCreateModelFromFd") ||
-        !check_status(engine, LiteRtCreateOptions(&engine->options),
-                      "LiteRtCreateOptions") ||
-        !add_gpu_options(engine, force_gpu_fp32_compute == JNI_TRUE) ||
-        !add_runtime_profiling_options(engine,
-                                       diagnostic_profiling == JNI_TRUE) ||
-        !check_status(engine,
-                      LiteRtSetOptionsHardwareAccelerators(
-                              engine->options, kLiteRtHwAcceleratorGpu),
-                      "LiteRtSetOptionsHardwareAccelerators") ||
-        !check_status(engine,
-                      LiteRtCreateCompiledModel(engine->environment, engine->model,
-                                                engine->options,
-                                                &engine->compiled_model),
-                      "LiteRtCreateCompiledModel")) {
+                      "LiteRtCreateModelFromFd")) {
         release_litert_resources(engine);
         return JNI_FALSE;
+    }
+    bool force_fp32 = force_gpu_fp32_compute == JNI_TRUE;
+    bool profile = diagnostic_profiling == JNI_TRUE;
+    bool cache = enable_program_cache == JNI_TRUE;
+    if (!compile_model(engine, force_fp32, profile, cache)) {
+        if (!cache) {
+            release_litert_resources(engine);
+            return JNI_FALSE;
+        }
+        LOGW("LiteRT compilation with program caching failed; retrying without it");
+        if (engine->compiled_model != NULL) {
+            LiteRtDestroyCompiledModel(engine->compiled_model);
+            engine->compiled_model = NULL;
+        }
+        if (engine->options != NULL) {
+            LiteRtDestroyOptions(engine->options);
+            engine->options = NULL;
+        }
+        if (!compile_model(engine, force_fp32, profile, false)) {
+            release_litert_resources(engine);
+            return JNI_FALSE;
+        }
     }
     if (diagnostic_profiling == JNI_TRUE) {
         LiteRtStatus profiler_status = LiteRtCompiledModelGetProfiler(

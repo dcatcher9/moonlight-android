@@ -163,18 +163,21 @@ transforms densify one grouped 1x1 convolution with exactly equivalent block-dia
 power-of-two-scale the learned global-context weighted sum to keep its products out of the FP16
 subnormal range.
 
-The archive bundler takes the output of `tools/rewrite-zipdepth-perf.py`, which moves four
-bias-free decoder projections before bilinear upsampling. These hashes pin the packaged outputs:
+The archive bundler takes the output of `tools/rewrite-zipdepth-perf.py`. First run its default
+projection pass, which moves four bias-free decoder projections before bilinear upsampling.
+Verify that output against `SECOND_PASS_INPUTS` in the script, then run `--rewrite split-mask`
+to feed the four nine-way softmax groups with separate convolutions. These hashes pin the packaged
+outputs:
 
 | Geometry | Production entry | SHA-256 | Bytes | Operators | Public contract |
 | --- | --- | --- | ---: | ---: | --- |
-| `672 x 384` | `zipdepth-base-static-672x384-fp16weights.tflite.model` | `85d5506edb7cb377b098e85a244567d8af7d68089bc4ca808e2fbd0a56a8db9d` | 12,345,768 | 163 | Float32 `[1,384,672,3]` -> `[1,384,672,1]` |
-| `896 x 384` | `zipdepth-base-static-896x384-fp16weights.tflite.model` | `65a3fba7df01fc47e4a14e7df1a4ea2197c5a8ee8d23f1e177079b738b87ce0b` | 12,345,768 | 163 | Float32 `[1,384,896,3]` -> `[1,384,896,1]` |
-| `928 x 384` | `zipdepth-base-static-928x384-fp16weights.tflite.model` | `71cee03ca1ad7c706919c4663e41b16847403d7a40483776fc071810afe9d563` | 12,345,768 | 163 | Float32 `[1,384,928,3]` -> `[1,384,928,1]` |
+| `672 x 384` | `zipdepth-base-static-672x384-fp16weights.tflite.model` | `b09b18e895fad5235f4242e985f20774942da499959bf983b275a81f922a1beb` | 12,347,556 | 165 | Float32 `[1,384,672,3]` -> `[1,384,672,1]` |
+| `896 x 384` | `zipdepth-base-static-896x384-fp16weights.tflite.model` | `bcc45536c7251805503d98343a6a799ca743e04a5a5b8968a3a00c7f69f19861` | 12,347,556 | 165 | Float32 `[1,384,896,3]` -> `[1,384,896,1]` |
+| `928 x 384` | `zipdepth-base-static-928x384-fp16weights.tflite.model` | `1b0b536db3dd481e9e1ca958783d72928f43e244d1cfa03d33963f734a1b410d` | 12,347,556 | 165 | Float32 `[1,384,928,3]` -> `[1,384,928,1]` |
 
 The three pre-projection inputs are the following local conversion results. Use the matching
 `PROJECTION_INPUTS` hash from the rewrite script as `--expected-source-sha256`. Write the rewritten
-models to the staging directory with the exact entry names above.
+models from the second pass to the staging directory with the exact entry names above.
 
 ```text
 build/client-sbs-model-eval/results/zipdepth-tflite-conversion/original-base-standard-tail-672x384/tflite/zipdepth_base_672x384_exact_standard_tail_fp16weights_dense_gcbscale1024.tflite

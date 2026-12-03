@@ -1725,7 +1725,7 @@ A pass requires all of the following:
   extracted byte count, and all three final SHA-256 values. It also checks that retired family
   archives are absent from the APK. Only manifest-qualified current graphs may remain staged in
   `code_cache/client-sbs-model-assets`; already verified aspect buckets are retained.
-- Each original-Base ZipDepth graph reports `163/163` operations in exactly one OpenCL partition;
+- Each original-Base ZipDepth graph reports `165/165` operations in exactly one OpenCL partition;
   partial delegation or more than one partition is a failure.
 - `LiteRtCompiledModelIsFullyAccelerated()` succeeds, and the log confirms CL/GL buffer
   interoperability for all three buckets.
@@ -2431,7 +2431,7 @@ cadence.
 - **Wrong static bucket selected:** verify the decoded source aspect supplied when the renderer was
   created and the nearest-multiplicative-aspect selector. The graph must not
   change midstream.
-- **A ZipDepth bucket delegates fewer than 163/163 operations, is not completely accelerated, or
+- **A ZipDepth bucket delegates fewer than 165/165 operations, is not completely accelerated, or
   creates more than one partition:** reject it and verify
   the archive manifest mapping, extracted SHA-256, and rank-4 static graph. CPU fallback is not a
   valid result.
@@ -3064,3 +3064,69 @@ admission pending the on-head comparison of pacing and thermals.
 The harness, sensor samples and logs are under
 `optimization/thermal-cadence-renderer/`. The run restored the installed APK
 and verified 11 persistent app data hashes.
+
+### Split the convex mask and cache OpenCL programs, 2026-12-02
+
+Use the four-projection graphs as controls. Compare four independent nine-output
+mask projections, channel `SUM` in place of the all-ones convolution, the five folded
+batch-normalization pairs, and all three changes together. Run two 50-invocation
+legs per graph and bucket after 12 warmups, with reversed arm order in the second
+leg. The Galaxy XR measured thermal status 0. These are medians of the two
+natural-input leg medians.
+
+| Grid | Stock LiteRT wall | Split-mask LiteRT wall | Stock output ready | Split-mask output ready |
+| --- | ---: | ---: | ---: | ---: |
+| 672×384 | 7.642 ms | 7.337 ms | 8.268 ms | 7.928 ms |
+| 896×384 | 9.724 ms | 9.272 ms | 10.332 ms | 9.904 ms |
+| 928×384 | 10.155 ms | 9.623 ms | 10.803 ms | 10.226 ms |
+
+All variants fully delegated. After refilling the GL depth buffer with NaNs, the
+split-mask graph reproduced every stock depth pixel in all six natural and
+edge-fixture pairs. The other two individual rewrites produced little timing
+change. The combined rewrite changed device depth by 0.70–0.90% range-normalized
+RMSE across those pairs, despite its CPU error staying below `5.6e-7` on the
+deterministic validation inputs. The packaged graphs use the split-mask rewrite.
+
+ML Drift wrote a separate program cache for each bucket. The final APK delegated
+all 165 nodes per graph to one OpenCL partition. Native initialization took
+2.01–2.08 s on fresh caches and 109–148 ms with warm caches in a new process.
+Replacing the 672×384 program cache with invalid bytes forced a 1.98 s rebuild
+for that bucket. Its next initialization took 110 ms. Both output slots at every
+shape matched their cold-run depth buffers byte for byte in each run. These
+timings measure native initialization and exclude model staging.
+
+### Direct FP16 input and output probe, 2026-12-02
+
+Use the 672×384 four-projection graph and match the direct-bound arms against both
+production automatic storage and packed I/O with forced buffer storage. Test the
+input by tensor-name prefix, then both input and output. The buffer layout checks
+confirmed eight bytes per direct-bound pixel, and a fresh NaN refill verified
+that both arms wrote every depth pixel on the natural fixture.
+
+| Storage and GL I/O | Median LiteRT wall | Median output ready |
+| --- | ---: | ---: |
+| Automatic, packed Float32 | 7.661 ms | 8.268 ms |
+| Forced buffer, packed Float32 | 9.952 ms | 10.555 ms |
+| Forced buffer, direct FP16 input | 9.863 ms | 10.490 ms |
+| Forced buffer, direct FP16 input and output | 9.837 ms | 10.481 ms |
+
+The forced-buffer arms produced the same depth as each other, with 0.668%
+range-normalized RMSE against the automatic-storage control. A second comparison
+forced buffer storage only for the selected boundary tensors. Against its
+8.281 ms packed control, direct input reached output readiness in 8.168 ms and
+direct input plus output reached it in 8.180 ms. Both matched the control's
+depth byte for byte. Production uses packed Float32 GL I/O with automatic
+internal storage.
+
+### Thermal cadence and GL validation review
+
+Reuse already presents the current matched color through the cached warp for
+every frame the content classifier accepts, at every thermal status. Limiting
+the same decision to alternating frames during severe thermal conditions would
+remove eligible reuse from the current policy. Additional inference savings on
+moving content require newly qualifying which currently rejected frames can use
+the old warp. The existing GL checks detect dispatch errors and cross-context
+fence failures before inference consumes the input or stereo consumes the output.
+
+The probe inputs, scripts, snapshots and logs are under
+`optimization/zipdepth-pass2/` in the build tree.
