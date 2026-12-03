@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public final class Stereo3DRendererAsyncLifecycleTest {
     @Test public void firstEligibleResizePreparesComputeOnExistingModelInputTextures()
             throws Exception {
-        Stereo3DRenderer renderer = createRenderer(mock(ClientSbsRenderSurface.class));
+        Stereo3DRenderer renderer = createRenderer(mock(ClientSbsRenderSurface.class), 1280, 720);
         ClientSbsModelInputCompute sdr = mock(ClientSbsModelInputCompute.class);
         ClientSbsModelInputCompute hdr = mock(ClientSbsModelInputCompute.class);
         CountDownLatch cleaned = new CountDownLatch(1);
@@ -63,7 +63,7 @@ public final class Stereo3DRendererAsyncLifecycleTest {
             compute.when(() -> ClientSbsModelInputCompute.createForCurrentContext(672, 384, true))
                     .thenReturn(hdr);
 
-            renderer.setOutputSizeOverride(3840, 1080);
+            renderer.setOutputSizeOverride(2560, 720);
             renderer.onSurfaceCreated(null, null);
             int[] modelTextures = ReflectionHelpers.getField(renderer, "modelInputTextures");
             int[] originalTextures = modelTextures.clone();
@@ -78,6 +78,8 @@ public final class Stereo3DRendererAsyncLifecycleTest {
             assertSame(hdr, ReflectionHelpers.getField(renderer, "modelInputHdrCompute"));
 
             assertTrue(renderer.prepareLiveStreamResize(3840, 2160, 7680, 2160));
+            assertTrue(ReflectionHelpers.callInstanceMethod(renderer, "applyPendingLiveStreamResize"));
+            assertTrue(renderer.prepareLiveStreamResize(1280, 720, 2560, 720));
             assertTrue(ReflectionHelpers.callInstanceMethod(renderer, "applyPendingLiveStreamResize"));
             assertTrue(renderer.prepareLiveStreamResize(1920, 1080, 3840, 1080));
             assertTrue(ReflectionHelpers.callInstanceMethod(renderer, "applyPendingLiveStreamResize"));
@@ -227,9 +229,13 @@ public final class Stereo3DRendererAsyncLifecycleTest {
     }
 
     private static Stereo3DRenderer createRenderer(ClientSbsRenderSurface surface) {
+        return createRenderer(surface, 1920, 1080);
+    }
+
+    private static Stereo3DRenderer createRenderer(ClientSbsRenderSurface surface, int width, int height) {
         PreferenceConfiguration prefs = new PreferenceConfiguration();
-        prefs.width = 1920;
-        prefs.height = 1080;
+        prefs.width = width;
+        prefs.height = height;
         try (MockedStatic<ClientSbsModelAssetCache> cache = mockStatic(ClientSbsModelAssetCache.class)) {
             return new Stereo3DRenderer(surface,
                     mock(Stereo3DRenderer.OnSurfaceReadyListener.class),

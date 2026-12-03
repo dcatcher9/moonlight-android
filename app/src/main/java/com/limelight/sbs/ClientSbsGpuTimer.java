@@ -2,6 +2,7 @@ package com.limelight.sbs;
 
 import android.opengl.GLES20;
 import android.opengl.GLES30;
+import android.os.Build;
 
 import com.limelight.LimeLog;
 
@@ -21,6 +22,7 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
     private static final String TIMER_QUERY_EXTENSION = "GL_EXT_disjoint_timer_query";
     private static final int GL_QUERY_COUNTER_BITS_EXT = 0x8864;
     private static final int GL_TIME_ELAPSED_EXT = 0x88BF;
+    private static final int GL_TIMESTAMP_EXT = 0x8E28;
     private static final int GL_GPU_DISJOINT_EXT = 0x8FBB;
     private static final int QUERIES_PER_STAGE = 3;
 
@@ -61,6 +63,9 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
         int getQueryTarget(int target, int property);
 
         int getInteger(int property);
+        void flush();
+        void timestamp(int id);
+        long getTimestamp(int id);
     }
 
     private static final class AndroidGlApi implements GlApi {
@@ -108,14 +113,36 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
             GLES20.glGetIntegerv(property, scratch, 0);
             return scratch[0];
         }
+
+        @Override
+        public void flush() {
+            GLES20.glFlush();
+        }
+
+        @Override
+        public void timestamp(int id) {
+            nativeQueryTimestamp(id);
+        }
+
+        @Override
+        public long getTimestamp(int id) {
+            return nativeGetTimestamp(id);
+        }
     }
+
+    private static native boolean nativeHasTimestampQueries();
+    private static native void nativeQueryTimestamp(int id);
+    private static native long nativeGetTimestamp(int id);
 
     private final GlApi gl;
     private final int[] queryIds;
     private final Stage[] queryStages;
+    private final int[] resultQueryIndexes;
     private final boolean[] pending;
     private final boolean[] discard;
-    private final int queriesPerStage;
+    private final int samplesPerStage;
+    private final int timestampBits;
+    private final boolean rasterOnly;
     private final Object samplesLock = new Object();
     private final EnumMap<Stage, long[]> completedSamples = new EnumMap<>(Stage.class);
     private int activeQuery = -1;
@@ -123,7 +150,7 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
     private boolean clockDisjoint;
     private boolean closed;
 
-    /** Returns {@code null} when the current GLES context has no reliable elapsed-time query. */
+    /** Returns {@code null} when the current GLES context has no reliable timer query. */
     public static ClientSbsGpuTimer createIfSupported() {
         GlApi gl = new AndroidGlApi();
         if (!hasExtension(gl.extensions(), TIMER_QUERY_EXTENSION)) {
@@ -133,9 +160,15 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
         }
 
         try {
-            ClientSbsGpuTimer timer = new ClientSbsGpuTimer(gl, QUERIES_PER_STAGE);
+            boolean needsMeteredCompute = "SM-I610".equals(Build.MODEL)
+                    && "Adreno (TM) 740".equals(GLES20.glGetString(GLES20.GL_RENDERER));
+            int timestampBits = needsMeteredCompute ? getTimestampBits(gl) : 0;
+            boolean rasterOnly = needsMeteredCompute && timestampBits == 0;
+            ClientSbsGpuTimer timer = new ClientSbsGpuTimer(gl, QUERIES_PER_STAGE,
+                    timestampBits, rasterOnly);
             LimeLog.info("Client SBS GPU timers enabled: " + timer.queryIds.length
-                    + " non-blocking elapsed-time queries");
+                    + (timestampBits != 0 ? " non-blocking timestamp and elapsed queries"
+                    : rasterOnly ? " raster-only elapsed-time queries" : " non-blocking elapsed-time queries"));
             return timer;
         } catch (RuntimeException error) {
             LimeLog.warning("Client SBS GPU timers could not be initialized: "
@@ -144,21 +177,51 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
         }
     }
 
-    ClientSbsGpuTimer(GlApi gl, int queriesPerStage) {
-        if (queriesPerStage < 1) {
-            throw new IllegalArgumentException("queriesPerStage must be positive");
+    private static int getTimestampBits(GlApi gl) {
+        try {
+            System.loadLibrary("client-sbs-gpu");
+            if (nativeHasTimestampQueries()) {
+                int bits = gl.getQueryTarget(GL_TIMESTAMP_EXT, GL_QUERY_COUNTER_BITS_EXT);
+                if (bits >= 30 && bits <= Long.SIZE) return bits;
+            }
+        } catch (UnsatisfiedLinkError error) {
+            LimeLog.warning("Client SBS timestamp bridge unavailable: " + error.getMessage());
+        }
+        return 0;
+    }
+
+    ClientSbsGpuTimer(GlApi gl, int samplesPerStage) {
+        this(gl, samplesPerStage, 0, false);
+    }
+
+    ClientSbsGpuTimer(GlApi gl, int samplesPerStage, int timestampBits, boolean rasterOnly) {
+        if (samplesPerStage < 1) {
+            throw new IllegalArgumentException("samplesPerStage must be positive");
         }
         this.gl = gl;
-        this.queriesPerStage = queriesPerStage;
-        this.queryIds = new int[Stage.values().length * queriesPerStage];
-        this.queryStages = new Stage[queryIds.length];
-        this.pending = new boolean[queryIds.length];
-        this.discard = new boolean[queryIds.length];
-        for (Stage stage : Stage.values()) {
+        this.samplesPerStage = samplesPerStage;
+        this.timestampBits = timestampBits;
+        this.rasterOnly = rasterOnly;
+        Stage[] stages = Stage.values();
+        int samples = stages.length * samplesPerStage;
+        int timestampStarts = timestampBits == 0 ? 0 : samples - samplesPerStage;
+        this.queryIds = new int[samples + timestampStarts];
+        this.queryStages = new Stage[samples];
+        this.resultQueryIndexes = new int[samples];
+        this.pending = new boolean[samples];
+        this.discard = new boolean[samples];
+        int sample = 0;
+        int queryIndex = 0;
+        for (Stage stage : stages) {
             completedSamples.put(stage, new long[2]);
+            for (int i = 0; i < samplesPerStage; i++) {
+                // Reserve one preceding query for the start of each timestamp pair.
+                if (usesTimestamps(stage)) queryIndex++;
+                queryStages[sample] = stage;
+                resultQueryIndexes[sample++] = queryIndex++;
+            }
         }
-        int counterBits = gl.getQueryTarget(GL_TIME_ELAPSED_EXT,
-                GL_QUERY_COUNTER_BITS_EXT);
+        int counterBits = gl.getQueryTarget(GL_TIME_ELAPSED_EXT, GL_QUERY_COUNTER_BITS_EXT);
         if (counterBits < 30) {
             throw new IllegalStateException("elapsed-time counter has only "
                     + counterBits + " bits");
@@ -177,18 +240,22 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
      * this sample instead of stalling rendering for an older result.
      */
     public boolean begin(Stage stage) {
-        if (closed || activeQuery >= 0 || stage == null) {
+        if (closed || activeQuery >= 0 || stage == null
+                || (rasterOnly && stage != Stage.MATCHED_COLOR)) {
             return false;
         }
-        int first = stage.ordinal() * queriesPerStage;
-        int end = first + queriesPerStage;
+        int first = stage.ordinal() * samplesPerStage;
+        int end = first + samplesPerStage;
         for (int i = first; i < end; i++) {
             if (!pending[i]) {
-                queryStages[i] = stage;
                 discard[i] = false;
                 discardActive = clockDisjoint;
                 activeQuery = i;
-                gl.beginQuery(GL_TIME_ELAPSED_EXT, queryIds[i]);
+                if (usesTimestamps(stage)) {
+                    timestamp(startTimestampQueryId(i));
+                } else {
+                    gl.beginQuery(GL_TIME_ELAPSED_EXT, resultQueryId(i));
+                }
                 return true;
             }
         }
@@ -200,11 +267,48 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
         if (closed || activeQuery < 0) {
             return;
         }
-        gl.endQuery(GL_TIME_ELAPSED_EXT);
+        if (usesTimestamps(queryStages[activeQuery])) {
+            timestamp(resultQueryId(activeQuery));
+        } else {
+            gl.endQuery(GL_TIME_ELAPSED_EXT);
+        }
         pending[activeQuery] = true;
         discard[activeQuery] = discardActive;
         activeQuery = -1;
         discardActive = false;
+    }
+
+    private boolean usesTimestamps(Stage stage) {
+        // The matched-color draw is raster-only. Elapsed queries account for its deferred
+        // fragment work, which this driver can submit after naked timestamp markers.
+        return timestampBits != 0 && stage != Stage.MATCHED_COLOR;
+    }
+
+    private void timestamp(int queryId) {
+        // Adreno's graphics timestamps can pass pending compute in an unsubmitted batch.
+        // Submit at both boundaries so the start excludes preceding compute and the end
+        // includes this stage's compute. This does not wait for GPU completion.
+        gl.flush();
+        gl.timestamp(queryId);
+    }
+
+    private int resultQueryId(int sample) {
+        return queryIds[resultQueryIndexes[sample]];
+    }
+
+    private int startTimestampQueryId(int sample) {
+        return queryIds[resultQueryIndexes[sample] - 1];
+    }
+
+    private long readElapsedNs(int sample) {
+        int end = resultQueryId(sample);
+        if (!usesTimestamps(queryStages[sample])) {
+            // A 32-bit unsigned elapsed result covers over four seconds of GPU work.
+            return Integer.toUnsignedLong(gl.getQueryObject(end, GLES30.GL_QUERY_RESULT));
+        }
+        int start = startTimestampQueryId(sample);
+        long elapsed = gl.getTimestamp(end) - gl.getTimestamp(start);
+        return timestampBits == Long.SIZE ? elapsed : elapsed & ((1L << timestampBits) - 1L);
     }
 
     /** Polls completed queries without waiting. */
@@ -222,21 +326,22 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
             }
         }
 
-        for (int i = 0; i < queryIds.length; i++) {
+        for (int i = 0; i < pending.length; i++) {
             if (!pending[i]
-                    || gl.getQueryObject(queryIds[i], GLES30.GL_QUERY_RESULT_AVAILABLE) == 0) {
+                    || gl.getQueryObject(resultQueryId(i), GLES30.GL_QUERY_RESULT_AVAILABLE) == 0
+                    || (usesTimestamps(queryStages[i]) && gl.getQueryObject(startTimestampQueryId(i),
+                            GLES30.GL_QUERY_RESULT_AVAILABLE) == 0)) {
                 continue;
             }
-            // Android exposes the GLES3 GLuint result entry point rather than GLuint64EXT. The
-            // unsigned 32-bit nanosecond range is still 4.29 seconds, safely above a frame stage.
-            long elapsedNs = Integer.toUnsignedLong(
-                    gl.getQueryObject(queryIds[i], GLES30.GL_QUERY_RESULT));
             if (!discard[i]) {
-                record(queryStages[i], elapsedNs);
+                long elapsedNs = readElapsedNs(i);
+                // Reject a backwards/invalid timestamp pair before publishing it to Stats.
+                if (elapsedNs >= 0 && elapsedNs <= 0xFFFF_FFFFL) {
+                    record(queryStages[i], elapsedNs);
+                }
             }
             pending[i] = false;
             discard[i] = false;
-            queryStages[i] = null;
         }
     }
 
@@ -283,7 +388,6 @@ public final class ClientSbsGpuTimer implements AutoCloseable {
         for (int i = 0; i < pending.length; i++) {
             pending[i] = false;
             discard[i] = false;
-            queryStages[i] = null;
         }
         closed = true;
     }

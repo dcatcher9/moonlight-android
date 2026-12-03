@@ -1270,22 +1270,22 @@ all OES samples so crop/orientation metadata is identical for the model input an
 The rectangular model input is always SDR and tonemaps PQ before ZipDepth inference. That does not
 require the full-resolution presentation path to become SDR.
 
-The native Adreno driver on Galaxy XR uses OpenGL ES 3.1 compute for these full-frame SDR or
-HDR model inputs:
-
-| Source resolution | Model input |
-| --- | --- |
-| 2560 × 1440, 2880 × 1620, 3840 × 2160 | 672 × 384 |
-| 5120 × 2160 | 896 × 384 |
-| 3440 × 1440, 3840 × 1080 | 928 × 384 |
+The native Adreno driver on Galaxy XR uses OpenGL ES 3.1 compute for direct full-frame SDR
+and HDR input when each source-to-model axis ratio is from 2 through 7.5. The existing
+model aspect selector picks one of the three supported grids. This includes 1920 × 1080
+and wide or custom sources in the supported ratio range. The lower bound keeps upscales
+and small downscales on the fragment path. The upper bound limits the tap pitch to
+1.875 source texels. A line between tap centers near an 8× ratio can receive too
+little weight to remain detectable after RGBA8 quantization. Higher ratios retain
+the exact area fragment filter.
 
 The primary compute shader uses four bilinear OES taps in a rotated grid, with a different
 X and Y coordinate for every tap. On HDR input, each tap passes through the existing PQ tone
 mapping before the four colors are averaged. The shader keeps the FP16 and rounded RGBA8
 export. An image/texture barrier publishes the target before the reuse classifier or tensor pack
 reads it. A compatible EGL context allocates immutable RGBA8 model input targets even if the
-stream starts at 1080p. The renderer compiles the separate 8 × 8 SDR and 16 × 4 HDR programs
-when the stream first reaches an eligible size in that context, so a same-context resize can
+stream starts below the compute ratio range. The renderer compiles the separate 8 × 8 SDR and
+16 × 4 HDR programs when the stream first reaches an eligible size in that context. A same-context resize can
 activate compute on the existing targets. Compute creation tries the exact area program if the
 4-Rooks program cannot compile. Reflected padding, other stream sizes, and compute setup or
 first-dispatch failure use the fragment path, with exact area weights for downsampling. The
@@ -1593,9 +1593,13 @@ content age remains a separate host diagnostic measurement, not part of this pro
 
 The four GPU regions are model render + near-reuse classification, matched-color copy, raw-V2
 depth state, and disparity conditioning + inverse maps + packed draw. Nonblocking
-`GL_EXT_disjoint_timer_query` rings poll only ready results and discard clock-disjoint samples;
-unavailable measurements must not be represented as measured zero. The model-input region includes
-eager tensor packing; native deferred packing runs in the worker context outside that query.
+`GL_EXT_disjoint_timer_query` rings poll only ready results and discard clock-disjoint samples.
+On Galaxy XR's native Adreno driver, the matched-color raster draw keeps its elapsed-time query.
+Compute and mixed stages use 64-bit GPU timestamp pairs because elapsed queries underreport
+compute. The timer submits pending work before both markers without waiting for completion.
+If timestamp entry points or counters are unavailable on that driver, only the matched-color
+raster region is sampled. Unavailable measurements are omitted. The model-input region includes
+eager tensor packing. Native deferred packing runs in the worker context outside that query.
 These are sampled GLES durations, not per-process utilization. They cannot time LiteRT's OpenCL
 execution or SceneCore composition and must not be summed into device GPU busy.
 

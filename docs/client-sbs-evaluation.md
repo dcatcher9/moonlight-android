@@ -2490,3 +2490,577 @@ the wearer reported stable edges. No steady-window fault counter increased. The 
 underreported both model passes, so use standalone completion timing for shader cost.
 See [the ZipDepth handoff](zipdepth-client-perf-handoff.md#live-4k-hdr-result) for the full
 switchback, offscreen results and test limits.
+
+## 5. ZipDepth optimization follow-up, 2026-12-02
+
+The reference is the four-projection model and 4-Rooks pipeline in `e9c26107`.
+The completed on-head 4K HDR comparison for that commit measured decision read
+at 6.88 → 1.20 ms and depth result age at 24.29 → 16.41 ms in matched thermal
+and latch-rate windows. The wearer reported stable stereo edges.
+See [the live qualification](#galaxy-xr-4-rooks-live-4k-hdr-qualification-2026-12-02).
+
+The experiments below used Galaxy XR in isolated or offscreen runs unless
+otherwise noted. Timing domains and raw log locations are in the linked sections.
+
+| Experiment | Measured result | Disposition |
+| --- | --- | --- |
+| [GPU timing](#gpu-timing-in-the-real-client-sbs-renderer-2026-12-02) | At 4K HDR, sampled model-input time changed from 0.00092 to 0.627 ms and depth-profile time from 0.00151 to 0.263 ms. The matched-color measurement remained about 0.45 ms. | The fix uses flushed timestamps for compute and mixed stages and elapsed timing for raster. |
+| [4-Rooks source ratios](#ratio-gated-4-rooks-on-additional-galaxy-xr-sizes-2026-12-02) and [upper-bound tests](#4-rooks-near-the-upper-ratio-boundary-2026-12-02) | Five additional PQ resolutions matched all 225 reuse decisions. At a ratio of 7.5, all 36 isolated lines responded and 44 reuse decisions matched. The 5040×2700 model-input draw fell from 15.01 to 1.61 ms. Peak local parallax error on that synthetic clip was 6.06 source pixels. | Eligibility uses ratios from 2 through 7.5 on both axes. Higher ratios use exact area sampling. |
+| [LiteRT version and priority](#litert-version-and-priority-on-the-four-projection-models-2026-12-02) | At 672×384, LiteRT wall was 7.669 ms on 2.3.0 Low, 7.692 ms on 2.4.1 Normal and 10.623 ms on 2.4.1 Low. The 2.4.1 Normal profile had the same model kernel sum and longer transfers. | Keep 2.3.0 Low. |
+| [Float16 interop](#packed-float16-gl-buffers-with-litert-241-2026-12-02) | Float16 input and output halved buffer size and matched depth on the natural fixture. Output-ready time moved from 8.282 to 8.252 ms. | Keep Float32 public I/O. |
+| [Post-average HDR tone mapping](#moving-hdr-tone-mapping-after-the-four-tap-average-2026-12-02) and [PQ lookup](#r16f-pq-lookup-table-in-the-four-tap-shader-2026-12-02) | Post-average conversion changed paired GPU time by at most 0.013 ms and altered thin-line geometry. The LUT slowed the paired tests and changed six thin-clip inference decisions. | Keep analytic tone mapping per tap. |
+| [RGB normalization before the stem](#move-rgb-normalization-out-of-the-zipdepth-stem-2026-12-02) | Prepacking saved 0.095 ms to output readiness before accounting for GPU packing cost. Tested device output differed from stock. | Keep normalization in the graph. |
+| [Raw-depth write fusion](#fuse-the-raw-depth-texture-write-2026-12-02) | The best fusion saved 0.020–0.025 ms on valid fields and added 0.045–0.059 ms on invalid fields. | Keep the separate write pass. |
+| [Warp-map fusion](#fuse-the-warp-map-seed-and-refinement-2026-12-02) | At 672×384, the 0.462 ms fragment pair beat the fastest 0.628 ms fused compute pass. | Keep the two fragment passes. |
+| [576×320 ZipDepth](#optional-576320-zipdepth-grid-2026-12-02) | Output readiness improved from 8.246 to 6.917 ms. Depth edge F1 fell from 48.46% to 41.35% on the evaluated ground-truth edges. | Keep the current model grids. |
+| [Pre-swap capture](#real-renderer-capture-order-with-a-headless-egl-consumer-2026-12-02) | At 90 FPS source cadence, decoded latch to adoption increased from 17.24 to 19.35 ms. Packed submissions fell from 75.99 to 74.08 FPS. The 60 FPS run rarely exercised the ordering change. | Keep post-swap capture. The worn-headset SceneCore A/B is pending. |
+| [Alternate-frame capture](#alternate-frame-capture-with-the-real-renderer-2026-12-02) | At 60 FPS source cadence, GPU busy fell from about 62% to 31% and the peak-GPU sensor median fell from about 63–64 °C to 53 °C. Packed updates fell from 60 to 30 FPS. | Keep unrestricted capture. The worn-headset pacing and thermal A/B is pending. |
+
+The headset was restored to `e9c26107` after the offscreen runs. The follow-up
+passed all 1,498 JVM tests and assembled the Debug, minified Release and
+instrumentation APKs. The build log is `optimization/final-zipdepth-check.log`.
+The
+[on-head switchback collector](#capture-timing-across-the-egl-swap-2026-12-02)
+and both APKs are ready for a moving 4K HDR stream on the worn headset.
+
+### Galaxy XR Compute timer audit, 2026-12-02
+
+Adreno 740 driver `V@0821.0.6` exposes 53-bit elapsed and timestamp counters. A pbuffer
+probe ran empty, pure compute and raster workloads. Medians exclude warmups and clock-disjoint
+results. The pure-compute query results were the same through the 32-bit and 64-bit elapsed
+entry points. Timestamp pairs alone also failed to account for the compute workload.
+
+| Native pbuffer workload | `TIME_ELAPSED_EXT` | Timestamp pair | Submit through `glFinish` |
+| --- | ---: | ---: | ---: |
+| Empty | 0.00026 ms | 0.00143 ms | 0.277 ms |
+| One compute dispatch | 0.00047 ms | 0.00146 ms | 0.458 ms |
+| Four compute dispatches | 0.00109 ms | 0.00146 ms | 0.949 ms |
+| Raster | 0.132 ms | 0.144 ms | 0.484 ms |
+
+Submitting pending work before the end marker makes the timestamp include compute. An
+unsubmitted four-dispatch prelude inflated a one-dispatch measurement from 0.177 to 0.821 ms.
+Submitting at the start boundary too restored the timed dispatch to 0.176 ms. The four-dispatch
+measurement with boundary submits was 0.660 ms. The empty submitted interval was 0.037 ms.
+These are sampled stage intervals, including submission effects. The driver probe is specific
+to this headset. [Khronos extension specification](https://registry.khronos.org/OpenGL/extensions/EXT/EXT_disjoint_timer_query.txt)
+
+The Java timer and native bridge measured 0.173 ms for one dispatch and 0.652 ms for four on
+the same device. The offscreen run also passed the exact and 4-Rooks GLES checks and three
+bundled-model OpenCL checks. The previously installed APK and 11 persistent data file hashes
+were verified after restoration. Sources, raw CSVs, and device logs are under
+`optimization/gpu-query-audit/` in the build tree.
+
+### GPU timing in the real Client SBS renderer, 2026-12-02
+
+Run the same moving 4K Main10 HDR fixture at 60 FPS through the packaged
+renderer stages and a real offscreen EGL window. Compare the installed
+`e9c26107` timer with the candidate in control, candidate, candidate,
+control order. Each leg keeps eight one-second windows after startup.
+
+The first timestamp-only candidate recorded the matched-color copy at
+0.010 ms while the elapsed-query control recorded 0.459 ms. That
+pure raster draw can submit its fragment work after the timestamp
+markers. Keep the elapsed query for matched color and the flushed
+timestamp pairs for the compute and mixed stages. Repeat the switchback
+with that routing. These results are medians of the retained window means
+per arm, with 243 GPU samples per stage.
+
+| Stage | Installed elapsed timing | Stage-specific timing |
+| --- | ---: | ---: |
+| Model input | 0.000920 ms | 0.627 ms |
+| Matched color | 0.458 ms | 0.454 ms |
+| Depth profile | 0.001507 ms | 0.263 ms |
+| SBS compose | 1.168 ms | 1.621 ms |
+
+Both arms submitted about 60 packed frames/s at thermal status 0.
+These are renderer stage intervals into the offscreen sink. The APK
+checks and raw logs for both switchbacks are under
+`optimization/renderer-timer-qualification/` in the build tree. Teardown
+restored the installed APK and verified 11 persistent data hashes.
+
+### Moving HDR tone mapping after the four-tap average, 2026-12-02
+
+The A/B changed only the 4-Rooks shader's conversion order. Control applies the existing HDR
+conversion to each tap. The candidate applies the conversion once after averaging encoded PQ
+values. A diagnostic variant omits HDR conversion entirely while keeping Main10 decode and
+sampling. All cases ran on Galaxy XR offscreen, with 22 timed samples per clip.
+
+| PQ fixture | Paired per-tap → post-average | Standalone per-tap / post-average / bypass |
+| --- | ---: | ---: |
+| 3840×2160 natural | 1.156 → 1.151 ms | 1.463 / 1.481 / 1.531 ms |
+| 5120×2160 natural | 1.489 → 1.494 ms | 1.801 / 1.843 / 1.771 ms |
+| 3840×2160 thin | 1.178 → 1.171 ms | — |
+| 5120×2160 thin | 1.506 → 1.493 ms | — |
+
+The timing change is within 0.013 ms in paired cases. The bypass fails to show a material
+standalone advantage while sampling the same Main10 surface. Keep the per-tap conversion. On
+the thin PQ clips, moving color conversion changed output codes by up to 74 and reached 1.52 px
+worst temporal parallax RMS at 5K relative to shipped 4-Rooks. Reuse accept/reject and raw health
+matched on all 96 paired frames. The original installed APK and 11 data hashes were verified
+at teardown. Sources and logs are under `optimization/oes-rooks-pq/20261202-153546/` in the
+build tree.
+
+### R16F PQ lookup table in the four-tap shader, 2026-12-02
+
+Replace only the four per-tap PQ EOTFs with a shared 1024×1 R16F texture.
+Use bilinear interpolation between the PQ code centers and retain per-tap
+tone mapping and the normal RGBA8 export. Compare with the shipped four-tap
+shader on Galaxy XR with the same Main10 hardware decode.
+
+| PQ fixture | Paired analytic → table median | Standalone analytic → table median |
+| --- | ---: | ---: |
+| 3840×2160 natural | 1.166 → 1.254 ms | 1.456 → 1.448 ms |
+| 5120×2160 natural | 1.488 → 1.624 ms | 1.742 → 1.848 ms |
+| 3840×2160 thin | 1.182 → 1.221 ms | — |
+| 5120×2160 thin | 1.494 → 1.552 ms | — |
+
+Natural clips differ by at most one RGB code, and all 46 reuse decisions
+agree. The thin clips have three additional inferences each and a maximum
+107-code difference. The table clamps lookup coordinates to the nominal
+PQ interval. The reference EOTF continues above one, and the fixture's
+bright saturated patch can produce out-of-range RGB during YCbCr conversion.
+This is a likely contributor to the thin-clip discrepancy. The experiment
+did not isolate its share from FP16 lookup and driver sampling. The slower
+paired timing also occurs on both natural clips. Keep the analytic
+per-tap path. Raw data and the test overlay are under `optimization/oes-pq-lut/`.
+The probe verified the original APK and 11 persistent data hashes.
+
+### Ratio-gated 4-Rooks on additional Galaxy XR sizes, 2026-12-02
+
+This test used the initial ratio rule, which allowed direct full-frame compute when both
+source-to-model ratios were in `[2, 8)`. The rule covers the space between allowed resolutions and does
+not change texture ownership or the output format. The comparison below ran the new production
+factory against exact Compute on the same hardware-decoded Main10 PQ frames. The natural and
+lossless moving-line clips each used 24 frames with 22 timed samples.
+
+| Source mode | Exact → 4-Rooks natural median | Worst natural depth / parallax RMSE | Natural pooled p99 local parallax | Worst thin-line temporal RMS |
+| --- | ---: | ---: | ---: | ---: |
+| 1920×1080 | 1.599 → 0.515 ms | 0.39% / 0.39% | 0.24 px | 0.50 px |
+| 2560×1080 | 2.072 → 0.636 ms | 0.89% / 0.92% | 0.28 px | 0.63 px |
+| 3840×1600 | 5.726 → 1.183 ms | 0.37% / 0.38% | 0.39 px | 0.74 px |
+| 5120×1440 | 6.595 → 1.342 ms | 0.35% / 0.35% | 0.56 px | 0.92 px |
+| 4480×2520 | 12.531 → 1.576 ms | 0.45% / 0.47% | 0.50 px | 1.04 px |
+
+One 2560×1080 natural frame reached 1.75 source px at its within-frame p99, with 4,225 model
+pixels above 1.5 source px. The frame's full-field RMS was 0.33 source px. In the 5120×1440
+moving-line clip, one 3-source-pixel move registered above four model RGB codes for exact
+only. Comparing against the preceding frame at all code differences shows 193 changed Rooks
+pixels, with a maximum change of three codes. Compared with the line-free frame, 192 pixels
+changed by over four codes, with a peak of 44. Axis coverage gives the line a contribution and
+its movement can still yield a small quantized change. The other reported results use the
+same four-code motion threshold.
+
+All 225 replay accept/reject decisions matched across the ten cases and no field was invalid
+or collapsed. The natural clips meet the pooled p99, mean and worst RMSE gates. The reported
+motion and natural local peaks remain useful details for a future live wide-format comparison.
+Sources and raw results are in `optimization/oes-rooks-ratio/20261202-153203/` and
+`optimization/oes-rooks-line-response/20261202-153829/` in the build tree. Both runners
+restored the prior APK and verified 11 persistent data file hashes.
+
+### 4-Rooks near the upper ratio boundary, 2026-12-02
+
+Qualcomm's hardware HEVC decoder exposes a cropped texture for 5374×3070.
+Placing lines for nominal identity coordinates leaves them detectable, so
+the second fixture places isolated one-pixel lines at the weakest positions
+after applying the measured decoder crop. Both axes are just below 8
+source texels per model texel. The exact area input responds by 13–15 RGB
+codes on eight weak-phase lines. 4-Rooks responds by at most one code on
+the same lines. Both arms accept the same 22 reuse decisions, and the
+single-line measurement identifies the contrast loss. Two of the
+successive frame changes exceed four codes on the exact path alone.
+
+At 4K the phase-targeted clip responds to every tested one-pixel line.
+The 5040×2880 fixture failed during MediaCodec decode in two attempts,
+before the shader comparison. That fixture does not qualify the exact
+7.5 endpoint on the device. Lower the compute eligibility ceiling to
+7.5 on either axis. The pitch is then at most 1.875 texels, giving a
+stronger contribution between adjacent bilinear taps. Ratios above the
+ceiling use the exact area fragment filter. The new bound covers the
+previously qualified sizes. On the same phase-targeted 5374×3070 clip,
+the guarded fragment path matched the exact Compute reference on all 24
+frames in RGB, depth, disparity and reuse. The 4K fixture still took
+4-Rooks and reproduced its prior result. The high-ratio fragment draw
+took 23.78 ms through GPU completion in isolation. Probe sources and logs
+are under `optimization/oes-rooks-boundary/`.
+
+Qualify the inclusive 7.5 endpoint on each axis separately with two
+lossless Main10 PQ clips decoded by `c2.qti.hevc.decoder`. Both select
+the 672×384 model. The 4992×2880 clip hits 7.5 vertically and the
+5040×2700 clip hits it horizontally. The first run measured the
+SurfaceTexture transforms. A second run placed eight vertical and eight
+horizontal lines at weak bilinear phases using those transforms and
+included one strong-phase control per axis. On both clips the horizontal
+coordinates were unchanged. The vertical transform flipped the first
+clip and flipped and cropped the second.
+
+| Source | Exact Compute → 4-Rooks, median GPU completion | Mean depth / parallax RMSE, range normalized | Parallax RMSE, median / worst frame | Pooled p99 / peak parallax error | Minimum 4-Rooks line peak |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 4992×2880 | 14.38 → 1.59 ms | 2.36% / 2.34% | 0.61 / 1.59 source px | 2.31 / 4.62 source px | 5 RGB codes |
+| 5040×2700 | 15.01 → 1.61 ms | 2.46% / 2.10% | 0.50 / 1.59 source px | 2.25 / 6.06 source px | 5 RGB codes |
+
+All 18 isolated bright lines per clip exceeded four RGB codes against
+the clear frame on both paths. The four-rook response at the limiting
+7.5 ratio peaked at 5–6 codes on the weak-phase lines. Both paths
+returned reuse for all 22 eligible comparisons per clip with matching
+reasons. Across the 48 inferred geometry pairs neither path produced
+an invalid or collapsed field. These fixtures qualify the line response
+at the endpoint for the tested decoder transforms and contrast. They
+also show that the local parallax error on these synthetic patterns can
+reach several source pixels. Keep the 7.5 ceiling and exact area
+fallback above it. Logs, phase positions, fixtures and build sources
+are in `optimization/oes-rooks-cutoff-measured/20261202-165809/` and
+its parent directory. The run restored the installed APK and verified
+11 persistent app data hashes.
+
+### Review constraints on further model and pipeline experiments
+
+All three packaged four-projection graphs have `SUB → MUL → PAD → VALID CONV_2D` at the
+stem. The zero padding is in normalized space. Folding both normalization terms into
+weights and a single bias while leaving raw RGB padded with zero includes a mean offset
+for the padded pixels. With the packaged stem weights, the largest absolute preactivation
+offsets from that rewrite are 0.26945 on the left, 0.26992 on the top and 0.21394 at the
+corner. A stem-fold experiment must preserve normalized zero padding and qualify any
+changed accumulation order. The speed estimate still needs a profile of the current graph.
+
+The current depth processor publishes an all-zero raw-depth texture when the field-level
+validity check fails. Writing raw samples during min/max can remove the successful-frame
+read, if a later GPU step still zeros the entire invalid texture before publication. Test
+both usable and unusable fields when comparing a fused version.
+
+The 4K live 4-Rooks comparison used a nominal 30 FPS source. The inferred-depth adoption
+rate was below 30 FPS, so that capture does not establish a gain from a 30 Hz inference
+cap. Thermal behavior of an explicit cap needs a sustained higher-cadence moving scene
+and a matching uncapped control.
+
+### Fuse the raw-depth texture write, 2026-12-02
+
+Move the R32F write into either raw min/max or the raw histogram pass. After the field
+resolver, keep the full texture zeroing contract for incomplete and collapsed fields.
+Compare a direct clear that returns immediately for valid fields with an indirect clear
+whose X group count is zero for valid fields. The indirect command comes from the GPU
+field resolver and is published with the command barrier. [OpenGL ES 3.2 specification](https://registry.khronos.org/OpenGL/specs/es/3.2/es_spec_3.2.pdf#page=142)
+
+All four candidates matched the existing depth texture over every pixel, the four profile
+channels, and all defined state words in 240 paired field comparisons. The test covered the
+three production grids, a reflected portrait grid, and a non-workgroup-aligned reflected grid.
+Inputs included moving gradients, a signed zero, invalid and collapsed fields, an outlier in
+cropped padding, and recovery. The raw input starts at a nonzero byte offset. Both paths output
+all zero for the four invalid or collapsed cases in each sequence. All device runs finished at
+thermal status 0 and restored the installed APK with 11 persistent hashes verified.
+
+| Valid source grid | Stock wall median | Best candidate wall median | Stock GPU median | Best candidate GPU median |
+| --- | ---: | ---: | ---: | ---: |
+| 672×384 | 1.141 ms | 1.131 ms | 0.498 ms | 0.478 ms |
+| 896×384 | 1.311 ms | 1.302 ms | 0.630 ms | 0.607 ms |
+| 928×384 | 1.304 ms | 1.273 ms | 0.650 ms | 0.626 ms |
+| 672×384, reflected portrait | 1.038 ms | 1.013 ms | 0.386 ms | 0.362 ms |
+
+The best case combines the write with the histogram and uses an indirect invalid-field clear.
+It saves 0.020–0.025 ms in measured GPU time on valid production-sized fields. On invalid fields
+it adds 0.045–0.059 ms. The min/max fusion is slower on all three production grids. The measured
+benefit does not justify adding the indirect command buffer to the renderer. Keep the existing
+write pass. Wall timings and timestamp-ring timings were measured in separate, rotated batches
+of 40 warmed samples each. Reproducible overlay, scripts and logs are under
+`optimization/raw-depth-write-fusion/20261202-154607/` in the build tree.
+
+### LiteRT version and priority on the four-projection models, 2026-12-02
+
+Test the same three packaged models on Galaxy XR with LiteRT 2.3.0 and 2.4.1, each at
+Low and Normal OpenCL priority. The APKs differ in the runtime libraries and priority
+constant. All arms ran the same two gradient input slots, 20 warmups and 100 timed
+invocations per shape. Run each arm twice, with the four arms in reverse order on the
+second pass. Every run delegated the whole graph to OpenCL and finished at thermal
+status 0. The table gives the median of the two run medians.
+
+| Runtime and priority | 672×384 wall / output ready | 896×384 wall / output ready | 928×384 wall / output ready |
+| --- | ---: | ---: | ---: |
+| 2.3.0 Low | 7.669 / 8.267 ms | 9.775 / 10.401 ms | 10.172 / 10.805 ms |
+| 2.3.0 Normal | 7.704 / 8.316 ms | 9.770 / 10.395 ms | 10.174 / 10.813 ms |
+| 2.4.1 Low | 10.623 / 11.263 ms | 13.548 / 14.196 ms | 13.958 / 14.592 ms |
+| 2.4.1 Normal | 7.692 / 8.302 ms | 9.793 / 10.424 ms | 10.222 / 10.849 ms |
+
+Normal recovers the 37–39% wall-time regression of 2.4.1 Low and reaches roughly the
+same latency as 2.3.0 Low. At 2.4.1 Low, GPU clock residency over each complete arm
+was dominated by 421 MHz. Both 2.4.1 Normal arms stayed at 788 MHz. These are device-wide
+counters that also include model initialization and gaps. Both 2.4.1 priorities produced
+finite, nonnegative output with worst range-normalized RMSE against 2.3.0 Low across the
+two gradient slots of 0.189%, 0.231% and 0.160% by shape. The 2.3.0 priorities matched
+bit-for-bit. This run does not measure live contention, headset thermals or visible geometry.
+
+The intrusive OpenCL profiler records one separate 672×384 invocation per arm after
+a warmup. Its diagnostic hook dispatches twice. Compare the recorded event sums
+independently of the unprofiled wall times above.
+
+| Runtime and priority | Model kernel events / sum | Upload or bind | Download |
+| --- | ---: | ---: | ---: |
+| 2.3.0 Low | 108 / 6.066 ms | 0.697 ms | 0.393 ms |
+| 2.4.1 Normal | 108 / 6.066 ms | 0.895 ms | 0.612 ms |
+| 2.4.1 Low | 108 / 9.857 ms | 1.179 ms | 0.774 ms |
+
+Both 2.3.0 Low and 2.4.1 Normal run six Winograd convolutions with the same
+`conv_wave_memory` kernel family on this production graph. There is no 2 ms model
+kernel advantage on this graph. The measured 2.4.1 Normal overhead is in the tensor
+transfer events. Keep 2.3.0 Low for the measured workload. Using half precision for
+public I/O would require a compatible tensor layout and complete output writes, as
+well as a separate parity and latency qualification. The 672×384 public input slot is
+about 3.10 MB and the output is about 1.03 MB. The download measurement covers the
+output only. The runs restored the installed APK and verified 11 persistent file
+hashes. Raw results are under `optimization/litert-current-stack/20261202-155102/`
+and `optimization/litert-current-stack/20261202-155857-profile/` in the build tree.
+
+### Fuse the warp-map seed and refinement, 2026-12-02
+
+Compare both existing fragment programs with a compute tile that reconstructs the
+same 1× seeds, including a halo and a half-precision round trip, in shared memory.
+The candidate dispatch writes both refined eyes directly to the 2× warp map. Test
+8×8, 16×4 and 32×2 groups. Core GLES 3.1 does not support the stock RG16F destination
+for image stores. The RGBA16F fused destination is 3.94 MiB at 672×384 compared
+with 2.95 MiB for the stock seed and refined textures combined.
+[OpenGL ES 3.1 specification](https://registry.khronos.org/OpenGL/specs/es/3.1/es_spec_3.1.pdf#page=219)
+
+| Model grid | Stock GPU median | Fastest fused GPU median | Peak difference over all test fields at 4K |
+| --- | ---: | ---: | ---: |
+| 672×384 | 0.462 ms | 0.628 ms | 0.276 source px |
+| 896×384 | 0.510 ms | 0.826 ms | 0.257 source px |
+| 928×384 | 0.539 ms | 0.868 ms | 0.248 source px |
+
+The timings above are for the steeper sinusoidal test field, with 30 warmed
+samples per variant on Galaxy XR. GPU cost increased on all five test fields at
+all three sizes, including flat and other contractive inputs. Displacement
+differences include the change from fragment sampling to explicit compute
+interpolation. The two-pass fragment implementation remains the production path.
+Probe source, generated shaders and raw timings are under `optimization/warp-map-fusion/`
+in the build tree.
+
+### Optional 576×320 ZipDepth grid, 2026-12-02
+
+Export the original Base checkpoint at 576×320 with the same standard-op convex
+tail, dense 24→32 projection, FP16 weight storage, 1024× global-context scaling
+and four commuted decoder projections as the packaged 672×384 graph. The
+candidate preserves the fixed Float32 I/O and uses 28.6% fewer depth pixels.
+On the export fixture, the 320p Float32-weight TFLite graph matches the original
+eager model at the same resolution to 0.000053% depth range-normalized RMSE. The
+final FP16-weight graph has 0.083% CPU range-normalized RMSE against the eager
+reference.
+
+The Galaxy XR test used the installed 2.3.0 Low runtime and the same natural
+source frame prepared at each input size. Each leg ran 20 warmups and 100
+invocations. Both candidates delegated all graph operators, produced finite
+nonnegative output and repeated their own depth output bit-for-bit. The
+following values are medians of two leg medians at thermal status 0.
+
+| Grid | LiteRT wall | Invoke to output ready |
+| --- | ---: | ---: |
+| 672×384 | 7.653 ms | 8.246 ms |
+| 576×320 | 6.302 ms | 6.917 ms |
+
+The smaller grid saves 1.33 ms (16.1%) to output readiness. These timings do
+not include model-input sampling, conditioning, compose, swap or the display.
+They cannot establish 90 or 120 Hz depth cadence.
+
+Score the first six frames of each of eight ground-truth clips using the
+repository's CPU footprint approximation and common source-aspect evaluation
+raster. Average the clip-level scores. Ground-truth NRMSE rises from 14.85% to
+15.16%, and edge F1 falls from 48.46% to 41.35% across the same five clips with
+qualified edges. All five edge scores decline, including moving foreground
+and driving scenes. This measures model depth and edges, with no matched
+headset display or 320p V2 calibration. Keep the existing model selection.
+The candidate, export and checks are in `optimization/zipdepth-320p/` in the
+build tree. The installed APK and 11 persistent hashes were verified after
+the offscreen run.
+
+### Move RGB normalization out of the ZipDepth stem, 2026-12-02
+
+Remove the graph's input subtraction and multiplication and feed the normalized
+RGB tensor into its existing PAD. Retaining that PAD preserves zero in the
+normalized space, including at the top and left borders. CPU output is
+bit-identical for the natural frame and deterministic gradient.
+
+On Galaxy XR with LiteRT 2.3.0 Low and the natural input, prepacking normalized
+data saves 0.110 ms in LiteRT wall time and 0.095 ms to output readiness.
+These are medians of two 100-invocation leg medians per input contract. The
+measurement excludes the proposed per-frame normalization in the GL packer.
+With the FP32-computed normalized tensor, the device's depth range-normalized
+RMSE is 0.563% against stock even though both A/B arms repeat their own result
+bit-for-bit. Five input rounding variants reduce the error to as little as
+0.280% for the same frame, with none bit-identical. The changed boundary moves
+normalization relative to the delegate's FP16 conversion and may change
+operator fusion. Keep the model's existing normalization for this measured
+gain. Probes and outputs are under `optimization/zipdepth-320p/` in the build
+tree.
+
+### Packed Float16 GL buffers with LiteRT 2.4.1, 2026-12-02
+
+Add an output CAST to the packaged 672×384 graph. A second candidate also
+adds an input CAST and takes packed Float16 RGB. Both use LiteRT 2.4.1 Normal,
+automatic OpenCL storage, and real LiteRT-owned GL buffer requirements. The
+Float16 input allocates 1,548,288 bytes at a six-byte pixel stride. The
+Float16 output allocates 516,096 bytes at a two-byte pixel stride. Each is
+half its corresponding Float32 size.
+
+Both variants delegated the entire graph. Each benchmark used the same
+natural image, 20 warmups, and 100 timed invocations per leg in ABBA order.
+After prefill with NaN, both candidate runs returned finite, nonnegative
+depth identical to the Float32 control for this input.
+
+| GL buffer contract | Control → candidate wall | Control → candidate output ready |
+| --- | ---: | ---: |
+| Float16 output only | 7.680 → 7.692 ms | 8.264 → 8.297 ms |
+| Float16 input and output | 7.687 → 7.635 ms | 8.282 → 8.252 ms |
+
+An intrusive profile of the output-only variant shows download at 0.421 ms
+versus 0.656 ms for the control. The output CAST fuses into the final
+transpose-convolution and ReLU, leaving 108 model kernel events. The
+isolated download improvement does not carry over to a material output-ready
+improvement, even when both buffers are halved. The measurements exclude
+renderer-side packing and depth consumption. Keep the packed Float32
+renderer contract. The source overlays, reports, and raw outputs are under
+`optimization/litert-half-output/` in the build tree. Restoring the installed
+APK preserved the 11 checked data hashes.
+
+### Capture timing across the EGL swap, 2026-12-02
+
+The current renderer queues an adopted frame's next capture after the window
+swap. Its `Depth result age` starts when the capture slot is acquired, so this
+metric omits the wait for that slot to be acquired after the draw. Compare
+decoded latch through depth adoption and retain the output-swap timing for
+the preceding frame when evaluating a pre-swap capture.
+
+A debug switchback APK is built under `optimization/capture-swap-timing/`.
+On a 4K HDR stream it alternates 15 Stats windows per leg in post, pre, pre,
+post order. The pre arm tries capture after composing the matched stereo pair.
+It keeps the existing post-swap continuation during presentation proofs and
+as a fallback when early capture cannot proceed. Both arms record actual
+admission, queue delay, capture wall time, EGL swap duration and failures,
+decoded-latch-to-adoption delay, and the existing depth and output counters.
+Ignore the first window in each leg and require successful early captures
+in both pre legs before comparing them. Steady GL submissions measure
+producer pacing. They do not observe SceneCore display times.
+
+The APK has only been built. Running it requires the same moving headset
+stream across all four legs. Thermal cadence is a separate comparison. Use
+a moving source above 30 FPS, measure uncapped adoption above the proposed
+cap, and compare the rate, depth age and thermals after each arm reaches
+sustained operation. The existing 30 FPS capture cannot establish a cap
+benefit.
+
+The on-head collector is under `optimization/live-review/collect-switchback.py` in the
+build tree. It supports both the swap and cadence probes, records renderer windows
+and timestamped HAL temperatures, and checks that all four legs were captured.
+The parser was checked with complete and truncated fixture logs. A read-only smoke
+check confirmed access to HAL temperature and KGSL counters on Galaxy XR.
+
+### Real renderer capture order with a headless EGL consumer, 2026-12-02
+
+Run the normal Client SBS renderer, hardware Main10 PQ decode, four-rook
+preprocessing, Near-Reuse arbitration, LiteRT, matched-color capture,
+depth conditioning, warp-map solve, and packed HDR compose. A 7680×2160
+ImageReader consumes the real EGL window buffers offscreen. The standard
+two-draw presentation proof completed on that window. The sink drains
+buffers as they arrive. Timing ends at the offscreen window handoff.
+
+Feed the same moving 4K clip at 60 and 90 source frames/s. For each rate,
+compare post, pre, pre, post with eight one-second Stats samples per leg.
+Discard the first two samples in each leg. At 60 FPS the renderer adopted
+and submitted about 60 frames/s in both arms. There was one eligible early
+capture and zero deferred captures in the retained windows, so the arms
+exercised essentially the same scheduling at that rate.
+
+At 90 FPS there were 804 actual deferred captures in the control and
+894 actual early captures in the candidate, with no change in the roughly
+90 FPS latch rate. The table gives medians of the retained window means.
+
+| 90 FPS source | Post-swap capture | Pre-swap capture |
+| --- | ---: | ---: |
+| Decoded latch to depth adoption | 17.24 ms | 19.35 ms |
+| Captured slot to depth adoption | 11.67 ms | 12.78 ms |
+| Near-Reuse decision read | 0.673 ms | 1.785 ms |
+| LiteRT wall | 8.399 ms | 8.389 ms |
+| Compose return through EGL swap return | 0.640 ms | 1.680 ms |
+| EGL swap call | 0.574 ms | 0.611 ms |
+| Packed output submissions | 75.99 FPS | 74.08 FPS |
+
+The post-swap queue interval was 0.722 ms, including the swap itself.
+Early capture moved work onto the previous frame's submit path and the
+decision read waited longer. Both pre legs had higher latch-to-adoption
+latency and lower output rates than both post legs. Thermal status stayed
+at 0 and the retained windows had zero failed swaps, flat frames, busy
+color slots, invalid depth, and collapsed depth. Keep the post-swap
+continuation for this measured workload. A paced SceneCore consumer and
+an on-head thermal state may change the timing and still need live
+qualification. The probe, decoded fixture provenance, APKs and raw
+reports are under `optimization/capture-swap-offscreen/`. Teardown restored
+the installed APK and verified 11 persistent app data hashes.
+
+### 60 versus 30 Hz offscreen inference cadence, 2026-12-02
+
+Loop the same hardware-decoded 3840×2160 Main10 PQ clip without restarting
+the decoder and release it at 60 source frames/s in both arms. Run the
+shipped 4-Rooks preprocessing on every decoded frame. The 60 Hz arm runs
+ZipDepth, raw-depth conditioning and disparity on each frame. The 30 Hz arm
+runs those same stages on every second frame. Both use the installed
+672×384 four-projection graph and LiteRT 2.3.0 Low. The probe runs off-head
+with a bounded partial wake lock, without Near-Reuse arbitration, matched-color
+copy, warp/compose, a window swap, or SceneCore presentation.
+
+Use four 60-second legs in 60, 30, 30, 60 order. GPU busy is the median
+of the device-wide KGSL readings collected after the first 15 seconds of
+each leg. GPU temperature is the maximum of the GPU sensors at each
+sample. Temperatures in the table are the median of the last five HAL
+samples per leg. LiteRT wall is the per-inference mean over the whole leg.
+
+| Leg | Decode / infer rate | GPU busy median | LiteRT wall | AP / GPU tail temperature |
+| --- | ---: | ---: | ---: | ---: |
+| 1, 60 Hz | 60.05 / 60.05 Hz | 49.25% | 8.194 ms | 46.2 / 54.8 °C |
+| 2, 30 Hz | 60.05 / 30.03 Hz | 26.20% | 7.909 ms | 43.2 / 48.7 °C |
+| 3, 30 Hz | 60.05 / 30.03 Hz | 26.20% | 7.915 ms | 42.8 / 48.7 °C |
+| 4, 60 Hz | 60.05 / 60.05 Hz | 49.23% | 8.161 ms | 48.5 / 56.8 °C |
+
+All 14,448 measured frames latched within one source interval of their
+scheduled release. The depth checks found zero invalid or collapsed
+fields. Android thermal status was 0 in every sampled window and the
+measured GPU clock residency remained at 788 MHz during the steady
+portions. The lower cadence reduced device-wide GPU load without lowering
+the offscreen decode rate, and the AP cooled through the two middle legs.
+The sustained on-head thermal and stereo cadence trade-off remains open.
+
+A separate live test APK was built with four 90-second legs and a
+capture-admission switchback for moving 4K HDR above 48 latched FPS. In
+the alternate-frame arms the decoder still drains each source frame.
+Current geometry, presentation proofs and stale-flat recovery retain
+their normal checks. The APK was built for future live measurement.
+Sources, raw reports and both APKs are under `optimization/thermal-cadence/`
+in the build tree. The offscreen runner verified the installed APK and
+11 persistent app data hashes.
+
+### Alternate-frame capture with the real renderer, 2026-12-02
+
+Repeat the cadence comparison using the real 4K HDR Client SBS renderer
+and the same 7680×2160 offscreen window. Feed a moving 60 FPS hardware-decoded
+Main10 source and run unrestricted, alternate, alternate, unrestricted
+for four 60-second legs. The alternate arm defers capture of the first
+source frame after a successful capture when the current stereo geometry
+is ready. This leaves decoder draining active while reducing the rate of
+model input, color capture, depth, warp and packed output together.
+
+The table summarizes the steady windows starting 15 seconds into each arm.
+The last five HAL samples supply the temperature medians.
+
+| Leg | Decoded latch / packed submission | KGSL busy median | Tail AP / peak-GPU sensor |
+| --- | ---: | ---: | ---: |
+| Unrestricted 1 | 60.00 / 60.00 FPS | 61.72% | 53.4 / 63.2 °C |
+| Alternate 1 | 60.00 / 30.00 FPS | 30.92% | 48.0 / 53.1 °C |
+| Alternate 2 | 60.00 / 30.00 FPS | 30.94% | 46.9 / 53.1 °C |
+| Unrestricted 2 | 60.00 / 60.00 FPS | 61.70% | 54.0 / 63.6 °C |
+
+The alternate arm halves the packed update rate along with inference
+and GPU busy. Captured-slot-to-adoption latency remained about 11 ms
+in both arms. Measured thermal status stayed at 0 and the steady
+GPU residency was at 788 MHz. The renderer reported no flat or invalid
+output during the steady windows. The sink acquired 10,997 buffers across
+the full run, including startup. These results quantify the
+moving-content cadence cost of a cap. Keep unrestricted production
+admission pending the on-head comparison of pacing and thermals.
+The harness, sensor samples and logs are under
+`optimization/thermal-cadence-renderer/`. The run restored the installed APK
+and verified 11 persistent app data hashes.

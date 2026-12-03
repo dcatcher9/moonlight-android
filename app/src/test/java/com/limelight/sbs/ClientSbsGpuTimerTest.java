@@ -97,12 +97,97 @@ public class ClientSbsGpuTimerTest {
         assertEquals(0L, zero.totalNs);
     }
 
+    @Test
+    public void timestampSamplesFlushComputeBoundariesAndReadBoth64BitResults() {
+        FakeGl gl = new FakeGl();
+        ClientSbsGpuTimer timer = new ClientSbsGpuTimer(gl, 1, 53, false);
+        ClientSbsGpuTimer.Stage stage = ClientSbsGpuTimer.Stage.MODEL_INPUT;
+        assertTrue(timer.begin(stage));
+        timer.end();
+        assertEquals(java.util.Arrays.asList("flush", "timestamp", "flush", "timestamp"), gl.calls);
+        assertFalse(timer.begin(stage));
+        int start = gl.issued.remove();
+        int end = gl.issued.remove();
+        long gpuClockNs = 5_123_456_789_123L;
+        gl.results.put(end, gpuClockNs + 1_234_567L);
+        timer.poll();
+        assertEquals(0, gl.timestampReads);
+        assertEquals(0L, timer.drain(stage).samples);
+        gl.results.put(start, gpuClockNs);
+        timer.poll();
+        assertEquals(2, gl.timestampReads);
+        assertEquals(1_234_567L, timer.drain(stage).totalNs);
+    }
+
+    @Test
+    public void timestampSamplesHandleCounterWrapAndDiscardDisjointIntervals() {
+        FakeGl gl = new FakeGl();
+        ClientSbsGpuTimer timer = new ClientSbsGpuTimer(gl, 1, 53, false);
+        ClientSbsGpuTimer.Stage stage = ClientSbsGpuTimer.Stage.DEPTH_PROFILE;
+        assertTrue(timer.begin(stage));
+        timer.end();
+        gl.results.put(gl.issued.remove(), (1L << 53) - 500L);
+        gl.results.put(gl.issued.remove(), 900L);
+        timer.poll();
+        assertEquals(1_400L, timer.drain(stage).totalNs);
+
+        assertTrue(timer.begin(stage));
+        timer.end();
+        gl.disjoint = true;
+        timer.poll();
+        gl.disjoint = false;
+        gl.results.put(gl.issued.remove(), 10_000L);
+        gl.results.put(gl.issued.remove(), 80_000L);
+        timer.poll();
+        assertEquals(0L, timer.drain(stage).samples);
+        assertEquals(2, gl.timestampReads);
+    }
+
+    @Test
+    public void matchedColorKeepsElapsedTimingBetweenTimestampStages() {
+        FakeGl gl = new FakeGl();
+        ClientSbsGpuTimer timer = new ClientSbsGpuTimer(gl, 1, 53, false);
+        assertTrue(timer.begin(ClientSbsGpuTimer.Stage.MATCHED_COLOR));
+        timer.end();
+        assertTrue(gl.calls.isEmpty());
+        int color = gl.issued.remove();
+
+        assertTrue(timer.begin(ClientSbsGpuTimer.Stage.DEPTH_PROFILE));
+        timer.end();
+        int depthStart = gl.issued.remove();
+        int depthEnd = gl.issued.remove();
+
+        gl.results.put(color, 460_000L);
+        gl.results.put(depthStart, 5_000_000L);
+        gl.results.put(depthEnd, 5_300_000L);
+        timer.poll();
+        assertEquals(460_000L, timer.drain(ClientSbsGpuTimer.Stage.MATCHED_COLOR).totalNs);
+        assertEquals(300_000L, timer.drain(ClientSbsGpuTimer.Stage.DEPTH_PROFILE).totalNs);
+        assertEquals(2, gl.timestampReads);
+    }
+
+    @Test
+    public void missingComputeTimingStillMeasuresMatchedColor() {
+        FakeGl gl = new FakeGl();
+        ClientSbsGpuTimer timer = new ClientSbsGpuTimer(gl, 1, 0, true);
+        assertFalse(timer.begin(ClientSbsGpuTimer.Stage.MODEL_INPUT));
+        assertFalse(timer.begin(ClientSbsGpuTimer.Stage.DEPTH_PROFILE));
+        assertFalse(timer.begin(ClientSbsGpuTimer.Stage.SBS_COMPOSE));
+        assertTrue(timer.begin(ClientSbsGpuTimer.Stage.MATCHED_COLOR));
+        timer.end();
+        gl.completeAll(180_000L);
+        timer.poll();
+        assertEquals(180_000L, timer.drain(ClientSbsGpuTimer.Stage.MATCHED_COLOR).totalNs);
+    }
+
     private static final class FakeGl implements ClientSbsGpuTimer.GlApi {
         private static final int QUERY_AVAILABLE = 0x8867;
         private int nextId = 1;
         private int activeId;
         private final ArrayDeque<Integer> issued = new ArrayDeque<>();
-        private final Map<Integer, Integer> results = new HashMap<>();
+        private final Map<Integer, Long> results = new HashMap<>();
+        final java.util.List<String> calls = new java.util.ArrayList<>();
+        int timestampReads;
         boolean disjoint;
 
         @Override
@@ -137,7 +222,7 @@ public class ClientSbsGpuTimerTest {
             if (property == QUERY_AVAILABLE) {
                 return results.containsKey(id) ? 1 : 0;
             }
-            return results.get(id);
+            return results.get(id).intValue();
         }
 
         @Override
@@ -150,9 +235,27 @@ public class ClientSbsGpuTimerTest {
             return disjoint ? 1 : 0;
         }
 
+        @Override
+        public void flush() {
+            calls.add("flush");
+        }
+
+        @Override
+        public void timestamp(int id) {
+            calls.add("timestamp");
+            issued.add(id);
+            results.remove(id);
+        }
+
+        @Override
+        public long getTimestamp(int id) {
+            timestampReads++;
+            return results.get(id);
+        }
+
         void completeAll(long elapsedNs) {
             while (!issued.isEmpty()) {
-                results.put(issued.remove(), (int) elapsedNs);
+                results.put(issued.remove(), elapsedNs);
             }
         }
     }

@@ -157,7 +157,7 @@ final class ClientSbsShaders {
             "precision highp float;",
             "precision highp int;",
             "layout(local_size_x=" + groupWidth + ", local_size_y=" + groupHeight + ") in;",
-            "const int MAX_AREA_SOURCE_CELLS = " + MODEL_INPUT_MAX_AREA_SOURCE_CELLS + ";",
+            rooks ? "" : "const int MAX_AREA_SOURCE_CELLS = " + MODEL_INPUT_MAX_AREA_SOURCE_CELLS + ";",
             "uniform highp samplerExternalOES u_Texture;",
             "uniform mat4 u_TextureTransform;",
             "uniform vec2 u_sourceSize;",
@@ -167,9 +167,9 @@ final class ClientSbsShaders {
             rooks ? modelInputRooksSamplingFunctions(hdr) : modelInputSamplingFunctions(true, false, hdr),
             "void main() {",
             "  ivec2 targetPixel = ivec2(gl_GlobalInvocationID.xy);",
-            "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
-            "  vec2 sourceHi = vec2(targetPixel + ivec2(1)) * u_downsampleRatio;",
             "  if (any(greaterThanEqual(targetPixel, ivec2(" + width + ", " + height + ")))) return;",
+            "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
+            rooks ? "" : "  vec2 sourceHi = vec2(targetPixel + ivec2(1)) * u_downsampleRatio;",
             rooks ? "  vec3 color = sampleRooks(sourceLo);"
                     : "  vec3 color = sampleModelFootprint(sourceLo, sourceHi);",
             // Match the validated Adreno fragment export. Image-store conversion alone can
@@ -182,7 +182,7 @@ final class ClientSbsShaders {
     }
 
     private static String modelInputRooksSamplingFunctions(boolean hdr) {
-        // One tap in each quarter of both axes. At the allowlisted ratios, successive taps'
+        // One tap in each quarter of both axes. At the supported ratios, successive taps'
         // bilinear support overlaps in X and Y, reducing blind gaps on single-pixel lines.
         return String.join("\n",
             "vec3 loadRook(vec2 pos) {",

@@ -7,10 +7,11 @@ import org.junit.Test;
 
 public final class ClientSbsModelInputComputeTest {
     @Test
-    public void allQualifiedSourceSizesUseTheirCurrentModelGrid() {
+    public void directDownsampleSizesUseTheirCurrentModelGrid() {
         int[][] sources = {
                 {2560, 1440}, {2880, 1620}, {3840, 2160},
-                {5120, 2160}, {3440, 1440}, {3840, 1080}
+                {5120, 2160}, {3440, 1440}, {3840, 1080},
+                {1920, 1080}, {2560, 1080}, {3840, 1600}, {5120, 1440}, {4480, 2520}
         };
         for (int[] source : sources) {
             ClientSbsModelManifest model = ClientSbsModelManifest.forStream(
@@ -22,10 +23,15 @@ public final class ClientSbsModelInputComputeTest {
     }
 
     @Test
-    public void adjacentSizesAndUnqualifiedModelGridsUseTheFragmentPath() {
-        assertFalse(ClientSbsModelInputCompute.supportsSource(1920, 1080, 672, 384));
-        assertFalse(ClientSbsModelInputCompute.supportsSource(3440, 1442, 928, 384));
-        assertFalse(ClientSbsModelInputCompute.supportsSource(5120, 2160, 928, 384));
+    public void bothAxisRatiosMustBeBetweenTwoAndSevenPointFiveInclusive() {
+        assertTrue(ClientSbsModelInputCompute.supportsSource(1344, 768, 672, 384));
+        assertTrue(ClientSbsModelInputCompute.supportsSource(5040, 2880, 672, 384));
+        assertFalse(ClientSbsModelInputCompute.supportsSource(1343, 768, 672, 384));
+        assertFalse(ClientSbsModelInputCompute.supportsSource(1344, 767, 672, 384));
+        assertFalse(ClientSbsModelInputCompute.supportsSource(5041, 2880, 672, 384));
+        assertFalse(ClientSbsModelInputCompute.supportsSource(5040, 2881, 672, 384));
+        assertFalse(ClientSbsModelInputCompute.supportsSource(5374, 3070, 672, 384));
+        assertFalse(ClientSbsModelInputCompute.supportsSource(3840, 2160, 704, 384));
         assertFalse(ClientSbsModelInputCompute.supportsSource(3840, 2160, 672, 386));
     }
 }

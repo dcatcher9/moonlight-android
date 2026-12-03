@@ -1,5 +1,16 @@
 # ZipDepth Client Performance Optimization — Implementation Handoff
 
+This is a historical work log for the experiments through the 4-Rooks live qualification.
+The live contracts are in [Android XR SBS](android-xr-sbs.md). Later measurements on the
+shipped four-projection stack are in [Client SBS evaluation](client-sbs-evaluation.md#galaxy-xr-4-rooks-live-4k-hdr-qualification-2026-12-02).
+
+### Post-qualification review
+
+- [GPU stage timing on Galaxy XR](client-sbs-evaluation.md#gpu-timing-in-the-real-client-sbs-renderer-2026-12-02) and [4-Rooks ratio qualification](client-sbs-evaluation.md#ratio-gated-4-rooks-on-additional-galaxy-xr-sizes-2026-12-02), including the [upper-bound tests](client-sbs-evaluation.md#4-rooks-near-the-upper-ratio-boundary-2026-12-02).
+- [LiteRT version and priority](client-sbs-evaluation.md#litert-version-and-priority-on-the-four-projection-models-2026-12-02), [Float16 interop](client-sbs-evaluation.md#packed-float16-gl-buffers-with-litert-241-2026-12-02), [post-average tone mapping](client-sbs-evaluation.md#moving-hdr-tone-mapping-after-the-four-tap-average-2026-12-02), and [PQ lookup](client-sbs-evaluation.md#r16f-pq-lookup-table-in-the-four-tap-shader-2026-12-02).
+- [Stem normalization](client-sbs-evaluation.md#move-rgb-normalization-out-of-the-zipdepth-stem-2026-12-02), [raw-depth write fusion](client-sbs-evaluation.md#fuse-the-raw-depth-texture-write-2026-12-02), [warp-map fusion](client-sbs-evaluation.md#fuse-the-warp-map-seed-and-refinement-2026-12-02), and the [smaller model grid](client-sbs-evaluation.md#optional-576320-zipdepth-grid-2026-12-02).
+- [Pre-swap capture](client-sbs-evaluation.md#real-renderer-capture-order-with-a-headless-egl-consumer-2026-12-02) and [alternate-frame capture](client-sbs-evaluation.md#alternate-frame-capture-with-the-real-renderer-2026-12-02) have offscreen results. A paced SceneCore stream on the worn headset is still pending for both.
+
 ## 1. Contract Ownership & Safety Guardrails
 
 Before modifying any model tooling, shader, JNI bridge, or renderer class, read and preserve the single-source owners:

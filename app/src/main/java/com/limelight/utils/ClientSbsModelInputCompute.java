@@ -70,22 +70,13 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
     }
 
     static boolean supportsSource(int width, int height, int modelWidth, int modelHeight) {
-        if (modelHeight != 384) {
+        if (modelHeight != 384 || (modelWidth != 672 && modelWidth != 896 && modelWidth != 928)) {
             return false;
         }
-        // These source and model grid pairs were qualified together on the native driver.
-        switch (modelWidth) {
-            case 672:
-                return (width == 2560 && height == 1440)
-                        || (width == 2880 && height == 1620)
-                        || (width == 3840 && height == 2160);
-            case 896:
-                return width == 5120 && height == 2160;
-            case 928:
-                return (width == 3440 && height == 1440) || (width == 3840 && height == 1080);
-            default:
-                return false;
-        }
+        // The tap pitch approaches two texels at 8×. A line between those taps can
+        // have too little weight to survive RGBA8 quantization. Limit the pitch to 1.875.
+        return width >= 2 * modelWidth && width <= 15 * modelWidth / 2
+                && height >= 2 * modelHeight && height <= 15 * modelHeight / 2;
     }
 
     boolean draw(int externalTexture, int target, float[] textureTransform,
@@ -93,14 +84,14 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
         if (!validated) {
             ClientSbsGlCompute.drainGlErrors();
         }
-        GLES20.glUseProgram(program);
-        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
-        GLES20.glBindTexture(ClientSbsDecoderFrameSource.GL_TEXTURE_EXTERNAL_OES, externalTexture);
-        GLES20.glUniformMatrix4fv(transform, 1, false, textureTransform, 0);
-        GLES20.glUniform2f(sourceSize, sourceWidth, sourceHeight);
-        GLES20.glUniform2f(downsampleRatio, sourceWidth / (float) width, sourceHeight / (float) height);
-        GLES31.glBindImageTexture(0, target, 0, false, 0, GLES31.GL_WRITE_ONLY, GLES30.GL_RGBA8);
         try {
+            GLES20.glUseProgram(program);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(ClientSbsDecoderFrameSource.GL_TEXTURE_EXTERNAL_OES, externalTexture);
+            GLES20.glUniformMatrix4fv(transform, 1, false, textureTransform, 0);
+            GLES20.glUniform2f(sourceSize, sourceWidth, sourceHeight);
+            GLES20.glUniform2f(downsampleRatio, sourceWidth / (float) width, sourceHeight / (float) height);
+            GLES31.glBindImageTexture(0, target, 0, false, 0, GLES31.GL_WRITE_ONLY, GLES30.GL_RGBA8);
             if (!validated && !checkFirstDraw("image binding")) {
                 return false;
             }
@@ -109,6 +100,8 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
                     | GLES31.GL_TEXTURE_FETCH_BARRIER_BIT | GLES31.GL_FRAMEBUFFER_BARRIER_BIT);
         } finally {
             GLES31.glBindImageTexture(0, 0, 0, false, 0, GLES31.GL_READ_ONLY, GLES30.GL_RGBA8);
+            GLES20.glBindTexture(ClientSbsDecoderFrameSource.GL_TEXTURE_EXTERNAL_OES, 0);
+            GLES20.glUseProgram(0);
         }
         validated = validated || checkFirstDraw("dispatch");
         return validated;

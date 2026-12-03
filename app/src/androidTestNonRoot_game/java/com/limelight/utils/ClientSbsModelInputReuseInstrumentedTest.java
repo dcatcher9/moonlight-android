@@ -24,6 +24,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 
 import com.limelight.sbs.ClientSbsGpuDepthProcessor;
 import com.limelight.sbs.ClientSbsGpuNearReuseClassifier;
+import com.limelight.sbs.ClientSbsGpuTimer;
 import com.limelight.sbs.ClientSbsNearIdenticalPolicy;
 
 import org.junit.Test;
@@ -96,6 +97,71 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
             runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, false, sdr, true);
             runModelInputCase(WIDTH, HEIGHT, 3840, 2160, true, true, hdr, true);
         }
+    }
+
+    @Test
+    public void galaxyXrTimerMeasuresComputeCompletion() {
+        assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
+        try (EglFixture ignored = EglFixture.create();
+             ClientSbsGpuTimer timer = ClientSbsGpuTimer.createIfSupported()) {
+            assertNotNull(timer);
+            int program = ClientSbsGlPrograms.createComputeProgram("timer workload", String.join("\n",
+                    "#version 310 es", "precision highp float; precision highp int;",
+                    "layout(local_size_x=8,local_size_y=8) in;",
+                    "layout(std430,binding=0) buffer Output { float values[]; };",
+                    "void main() {",
+                    "  uvec2 p = gl_GlobalInvocationID.xy;",
+                    "  float x = float(p.x + 16u * p.y) * 0.000019;",
+                    "  for (int i = 0; i < 40; ++i) x = cos(x + 0.013 * float(i));",
+                    "  values[p.y * 672u + p.x] = x;",
+                    "}"));
+            assertTrue(program != 0);
+            int[] output = new int[1];
+            GLES30.glGenBuffers(1, output, 0);
+            try {
+                GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, output[0]);
+                GLES30.glBufferData(GLES31.GL_SHADER_STORAGE_BUFFER, 672 * 384 * Float.BYTES,
+                        null, GLES30.GL_DYNAMIC_COPY);
+                GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, output[0]);
+                GLES20.glUseProgram(program);
+                float one = measureComputeDispatches(timer, 1);
+                float four = measureComputeDispatches(timer, 4);
+                android.util.Log.i("ZipDepthGpuTimer", "compute1_ms=" + one + " compute4_ms=" + four);
+                assertTrue("Single compute dispatch collapsed to a graphics-only timer value: " + one,
+                        one > 0.025f);
+                assertTrue("Four serialized compute dispatches should take longer: " + four,
+                        four > 1.5f * one);
+                assertNoGlError("compute timer");
+            } finally {
+                GLES20.glUseProgram(0);
+                GLES30.glBindBufferBase(GLES31.GL_SHADER_STORAGE_BUFFER, 0, 0);
+                GLES30.glDeleteBuffers(1, output, 0);
+                GLES20.glDeleteProgram(program);
+            }
+        }
+    }
+
+    private static float measureComputeDispatches(ClientSbsGpuTimer timer, int dispatches) {
+        ClientSbsGpuTimer.Stage stage = ClientSbsGpuTimer.Stage.MODEL_INPUT;
+        long sumNs = 0L;
+        long samples = 0L;
+        for (int round = 0; round < 24; round++) {
+            assertTrue(timer.begin(stage));
+            for (int i = 0; i < dispatches; i++) {
+                GLES31.glDispatchCompute(84, 48, 1);
+                GLES31.glMemoryBarrier(GLES31.GL_SHADER_STORAGE_BARRIER_BIT);
+            }
+            timer.end();
+            GLES20.glFinish();
+            timer.poll();
+            ClientSbsGpuTimer.Snapshot sample = timer.drain(stage);
+            if (round >= 4) {
+                sumNs += sample.totalNs;
+                samples += sample.samples;
+            }
+        }
+        assertTrue("Expected ready non-disjoint timestamp pairs", samples >= 12);
+        return sumNs / (samples * 1_000_000.0f);
     }
 
     private static void runModelInputCase(int width, int height, int sourceWidth,
