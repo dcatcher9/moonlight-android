@@ -28,6 +28,7 @@ import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.preferences.session.SessionSettingsStore;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
+import com.limelight.utils.ClientSbsPipelineContract;
 
 import org.junit.Before;
 import org.junit.Test;
@@ -461,6 +462,8 @@ public final class XrStreamPresenterControlTransportTeardownTest {
                 game, preferences, surface -> { }, visible -> { });
         StreamContainer container = mock(StreamContainer.class);
         when(container.getXrPresenter()).thenReturn(presenter);
+        when(container.getClientSbsPipelineContract()).thenReturn(ClientSbsPipelineContract.forStream(
+                PreferenceConfiguration.CLIENT_SBS_DEPTH_MODEL_ZIPDEPTH_BASE_FP16, 16.0 / 9));
         setField(game, "streamContainer", container);
         invoke(game, "configureXrSessionControls");
         setField(presenter, "streamPresentationReady", true);

@@ -23,6 +23,7 @@ import com.limelight.ui.StreamContainer;
 import com.limelight.ui.XrStreamPresenter;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
+import com.limelight.utils.ClientSbsPipelineContract;
 import org.junit.Before;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -68,6 +69,8 @@ public class GameXrSettingsAutoApplyTest {
         when(presenter.applyLiveStreamQuality(any())).thenReturn(true);
         StreamContainer container = mock(StreamContainer.class);
         when(container.getXrPresenter()).thenReturn(presenter);
+        when(container.getClientSbsPipelineContract()).thenReturn(ClientSbsPipelineContract.forStream(
+                PreferenceConfiguration.CLIENT_SBS_DEPTH_MODEL_ZIPDEPTH_BASE_FP16, 16.0 / 9));
         game.connected = true;
         game.conn = mock(NvConnection.class);
         when(game.conn.isStreamGammaV1Supported()).thenReturn(true);
