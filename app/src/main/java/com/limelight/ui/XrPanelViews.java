@@ -123,9 +123,9 @@ final class XrPanelViews {
         return card;
     }
 
-    /** Fill every hosted pixel; rounded child cards can keep their existing interaction styling. */
-    static void setSolidPanelCanvas(Context context, View root) {
-        root.setBackgroundColor(paletteColor(context, R.color.xr_surface_sunken));
+    /** Feather the panel backdrop while keeping its hosted controls at full opacity. */
+    static void setPanelBackdrop(View root) {
+        root.setBackgroundResource(R.drawable.xr_panel_backdrop);
         root.setAlpha(1.0f);
     }
 
@@ -182,8 +182,8 @@ final class XrPanelViews {
         group.setChoices(labels, ids, effectiveSelection, customEntry, listener);
     }
 
-    /** Public panel geometry only: the SDK does not expose its hosted surface's blending flag. */
-    static void configureSolidPanel(PanelEntity panel) {
+    /** Let the backdrop define the corner fade without a separate SceneCore clip. */
+    static void configureHostedPanel(PanelEntity panel) {
         panel.setCornerRadius(0f);
         panel.setAlpha(1f);
     }

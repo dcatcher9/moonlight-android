@@ -188,6 +188,7 @@ public class XrStreamPresenter {
 
     private Session session;
     private SurfaceEntity surfaceEntity;
+    private final XrVideoEdgeFade videoEdgeFade = new XrVideoEdgeFade();
     private final XrVideoSurfaceOwner videoSurfaceOwner = new XrVideoSurfaceOwner(
             new XrVideoSurfaceOwner.Host() {
                 @Override
@@ -1314,8 +1315,6 @@ public class XrStreamPresenter {
                 quad,
                 stereoModeFor(currentPresenterMode),
                 SurfaceEntity.SuperSampling.NONE);
-        requestOpaqueVideoBlending(surfaceEntity);
-
         // Frame 1 must target the exact startup buffer: codec-capped packed Host AI, or ordinary
         // W x H for every other mode.
         int[] initialPixelDimensions = XrPresentationPolicy.initialSurfacePixelDimensions(
@@ -1346,6 +1345,7 @@ public class XrStreamPresenter {
                 LimeLog.warning("XR: reconnect pose restore failed: " + error);
             }
         }
+        videoEdgeFade.apply(session, surfaceEntity);
         surfaceEntity.setEnabled(true);
         surfaceEntity.setAlpha(1.0f);
         LimeLog.info("XR: SurfaceEntity created; dimensions=" + surfaceEntity.getDimensions());
@@ -1427,20 +1427,6 @@ public class XrStreamPresenter {
         return true;
     }
 
-    /** Requests opaque composition for opaque video pixels; runtime application is unobservable. */
-    @SuppressLint("RestrictedApi")
-    static void requestOpaqueVideoBlending(SurfaceEntity target) {
-        // beta02 exposes these accessors at the Java level but restricts them to its library group.
-        // Its getter only returns a cached preference: the native runtime can reject the request
-        // without throwing, so there is no success result to infer here. Keep the best-effort
-        // request for runtimes that support it; entity alpha still owns transition visibility.
-        try {
-            target.setMediaBlendingMode(SurfaceEntity.MediaBlendingMode.OPAQUE);
-        } catch (RuntimeException | LinkageError error) {
-            LimeLog.warning("XR: opaque video blending request failed: " + error);
-        }
-    }
-
     /**
      * Build the fixed control panel below the video quad. Mode buttons share one level panel; the
      * reusable contextual row uses one separate tilted panel directly beneath it.
@@ -1514,9 +1500,9 @@ public class XrStreamPresenter {
         // holds multiple clickable views highlights each one (the way several FABs on a 2D screen do),
         // whereas one interactable child PanelEntity per tile did NOT. Each tile handles its own tap.
         FrameLayout panelRoot = new FrameLayout(activity);
-        setSolidPanelCanvas(panelRoot);
 
         LinearLayout bar = new LinearLayout(activity);
+        XrPanelViews.setPanelBackdrop(bar);
         bar.setOrientation(LinearLayout.HORIZONTAL);
         bar.setGravity(Gravity.CENTER);
 
@@ -4388,11 +4374,6 @@ public class XrStreamPresenter {
         return XrPanelViews.controlSurfaceBackground(activity, fillColor, strokeColor, strokeWidthDp);
     }
 
-    /** Fill every hosted pixel; rounded child cards can keep their existing interaction styling. */
-    private void setSolidPanelCanvas(View root) {
-        XrPanelViews.setSolidPanelCanvas(activity, root);
-    }
-
     /**
      * One tile on the {@link #buildControlBar control bar}. Carries its icon+label, the tap action,
      * and — for the mode group — which {@link PresentationMode} it selects (null for actions like
@@ -4604,6 +4585,7 @@ public class XrStreamPresenter {
             }
             surfaceEntity = null;
         }
+        videoEdgeFade.close();
         dockController.disposeBarPanel();
         modeOptionsPane.disposePanel();
         statsUi.disposePanel();

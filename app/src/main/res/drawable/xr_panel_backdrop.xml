@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<nine-patch xmlns:android="http://schemas.android.com/apk/res/android"
+    android:src="@drawable/xr_panel_backdrop_mask"
+    android:tint="@color/xr_surface_sunken" />

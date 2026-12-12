@@ -64,7 +64,7 @@ final class XrDepthStatusOverlay {
         panel = PanelEntity.create(
                 session, view, new FloatSize2d(WIDTH_METERS, HEIGHT_METERS),
                 "xr-depth-status", overlayPose(), videoEntity);
-        XrPanelViews.configureSolidPanel(panel);
+        XrPanelViews.configureHostedPanel(panel);
         setVisible(false);
     }
 
@@ -76,7 +76,7 @@ final class XrDepthStatusOverlay {
         root = view;
         view.setOrientation(LinearLayout.HORIZONTAL);
         view.setGravity(Gravity.CENTER);
-        XrPanelViews.setSolidPanelCanvas(activity, view);
+        XrPanelViews.setPanelBackdrop(view);
         int p = XrPanelViews.dimen(activity, R.dimen.xr_space_md);
         view.setPadding(p, p, p, p);
 

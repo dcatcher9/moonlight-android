@@ -39,7 +39,7 @@ final class XrTransientMessagePanel {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setGravity(Gravity.CENTER);
-        XrPanelViews.setSolidPanelCanvas(activity, root);
+        XrPanelViews.setPanelBackdrop(root);
         int padding = XrPanelViews.dimen(activity, R.dimen.xr_space_md);
         root.setPadding(padding, padding, padding, padding);
 
@@ -55,7 +55,7 @@ final class XrTransientMessagePanel {
         panel = PanelEntity.create(
                 session, root, new FloatSize2d(WIDTH_METERS, HEIGHT_METERS),
                 "xr-transient-message", XrDepthStatusOverlay.overlayPose(), videoEntity);
-        XrPanelViews.configureSolidPanel(panel);
+        XrPanelViews.configureHostedPanel(panel);
         panel.setEnabled(false);
     }
 

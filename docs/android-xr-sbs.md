@@ -287,12 +287,13 @@ deadline; PIN-entry pairing keeps its separate user-interaction policy. The glob
 permit is released after the startup worker, native stop, and optional bounded quit finish, so
 replacement sessions cannot overlap local teardown.
 
-The working Galaxy XR sequence is:
+The Galaxy XR startup sequence is:
 
-1. Create a `SurfaceEntity` with the appropriate mono or side-by-side stereo mode and request
-   `MediaBlendingMode.OPAQUE` before publishing its surface. All five modes present opaque video.
+1. Create a `SurfaceEntity` with the appropriate mono or side-by-side stereo mode. Keep its
+   default alpha-capable compositor blending for the video perimeter fade.
 2. Set its surface pixel dimensions so the SBS split lands on the exact half-frame boundary.
-3. Parent it to `scene.getActivitySpace()`, enable it, and set alpha to one.
+3. Parent it to `scene.getActivitySpace()`, restore any saved geometry, and request the edge fade
+   before enabling it and setting entity alpha to one.
 4. Hide the activity's main 2D panel while immersive presentation is active.
 5. Give `surfaceEntity.getSurface()` to
    `MediaCodecDecoderRenderer.setRenderTarget(Surface)`.
@@ -340,15 +341,15 @@ Two historical pitfalls remain important:
 - An unparented entity is not part of the rendered scene graph and appears as a black/missing quad.
 - The activity's opaque main panel can occlude an otherwise working entity.
 
-Media blending and entity visibility have separate ownership. Preserve entity alpha zero/one
-around presentation and HDR transitions; opaque video does not authorize exposing an unfinished
-frame. The beta02 media-blending accessors are Java-public but library-restricted, so one narrow
-adapter contains the lint suppression and handles unavailable runtime support without aborting
-streaming. The adapter does not read the SDK's cached property or report a boolean success: neither
-can establish native compositor acceptance or a GPU saving. The retained entity keeps the request across mode changes. The Galaxy
-XR runtime in the September 7 capture explicitly reports blending-mode control unsupported on its
-API version 3 even while that SDK getter retains OPAQUE. There is no public per-feature support
-query in beta02; preserve the best-effort request without claiming native blending is disabled.
+All five modes use the same fade on the retained video entity across stereo and shape changes.
+SceneCore feathers the left and right sides with radius `0.015`. The vertical alpha texture
+`textures/xr_video_vertical_fade.png` applies a smoothstep over 0.5% of the visible height at
+the top and 1.5% at the bottom. Its alpha is uniform along each row, so both eyes get the same
+vertical fade when the video is SBS. While the texture loads or if SceneCore rejects the mask,
+request the symmetric `RectangleFeather(0.015f, 0.015f)` for playback. Dispose the texture after the
+entity and release any texture delivered after teardown. Decoded pixels and packed SBS geometry
+follow the same direct and Client SBS paths. Preserve entity alpha zero/one around presentation and
+HDR transitions. SDK property readback cannot verify what the headset composites.
 
 `CCodec`'s `onWorkDone` message is not a frame counter, and
 `setOutputSurface ... failed to set consumer usage (6/BAD_INDEX)` also appears on working paths.
@@ -1342,15 +1343,16 @@ falls back to the compact multi-machine grid.
 
 ### Spatial control layout
 
-All seven in-stream panel root canvases fill their complete bounds with an opaque background.
-Panel corner radii are zero and local alpha is one; hidden/loading panels retain their existing
-visibility gates. Collapsing the dock no longer dims the glance strip. The collapsed dock crops
-both its raster and physical quad around the reveal pill at the same metres per pixel, restoring
-the original raster on reveal, so a solid root does not expose an empty full-width slab. These
-changes guarantee solid panel content; SceneCore does not expose the hosted panel surface's
-compositor blending flag. In beta02, panel metres and raster dimensions are coupled through the
-runtime pixel density: `setSize()` converts back to `setSizeInPixels()`. Entity scale is the
-separate multiplier. The dock uses one pixel-size request rather than a second metre-size request
+In-stream control panels use a shared nine-patch backdrop with an opaque center and an 8 dp
+alpha fade around its rounded perimeter. Only the center stretches as the panel resizes.
+SceneCore panel corner radii are zero so the backdrop defines the corners, and local alpha is
+one to keep labels and controls at full opacity. Hidden/loading panels retain their visibility
+gates. The glance strip keeps its opacity when the dock collapses. The collapsed dock shows its
+rounded reveal pill on a transparent root and crops both its raster and physical quad around the
+pill at the same metres per pixel, restoring the original raster on reveal. The runtime pixel
+density couples panel metres and raster dimensions: `setSize()` converts back to
+`setSizeInPixels()`. Entity scale is the separate multiplier. The dock uses one pixel-size request
+rather than a second metre-size request
 that would overwrite its cropped raster. Collapsed-pill attention animates that separate entity
 scale, keeping its physical input target aligned with the artwork without resizing the raster on
 every animation frame. Revealing the full dock restores its original scale and raster.
@@ -1837,6 +1839,10 @@ For every mode/surface change, test:
 - Retired DA-V2, MiDaS, and DepthART comparisons remain offline historical evidence in
   `docs/client-sbs-evaluation.md`; their archives must be absent from the assembled APK.
 - Left/right eyes are not swapped and the packed split is centered exactly.
+- Against a bright environment, check the main video fade on all four edges in 2D and both eyes of
+  SBS. Check that the narrower band is at the top. Repeat after resizing, entering Cinema View,
+  and switching picture formats. The center must stay opaque and transition-hidden frames must
+  stay hidden.
 - HDR input shows either verified preserved HDR with a high-precision target or the explicit
   BT.709/sRGB tonemap path; SDR shows BT.709/SDR. Direct modes clear Client SBS metadata.
 - A hard edit does not reset the adaptive camera and does not present flat: zero and amplitude

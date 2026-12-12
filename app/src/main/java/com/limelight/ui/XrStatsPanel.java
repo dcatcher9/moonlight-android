@@ -127,7 +127,7 @@ final class XrStatsPanel {
     void createStatsPanel(float videoHeightMeters) {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        setSolidPanelCanvas(root);
+        XrPanelViews.setPanelBackdrop(root);
         int p = statsDimen(R.dimen.xr_space_lg);
         root.setPadding(p, p, p, p);
 
@@ -154,7 +154,7 @@ final class XrStatsPanel {
         statsPanel = PanelEntity.create(
                 host.session(), root, new IntSize2d(STATS_RASTER_WIDTH, STATS_RASTER_HEIGHT),
                 "xr-stats", host.statsPose(videoHeightMeters), host.videoEntity());
-        XrPanelViews.configureSolidPanel(statsPanel);
+        XrPanelViews.configureHostedPanel(statsPanel);
         statsPanel.setScale(STATS_ENTITY_SCALE);
         statsPanel.setSize(new FloatSize2d(
                 XrPanelPlacement.statsEntityLocalMeters(STATS_WIDTH_METERS, STATS_ENTITY_SCALE),
@@ -764,7 +764,4 @@ final class XrStatsPanel {
         XrPanelViews.setScaledTextSize(activity, view, textSizeResource, scale);
     }
 
-    private void setSolidPanelCanvas(View root) {
-        XrPanelViews.setSolidPanelCanvas(activity, root);
-    }
 }

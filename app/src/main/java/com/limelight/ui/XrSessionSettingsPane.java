@@ -79,13 +79,13 @@ final class XrSessionSettingsPane {
     /** Creates the hidden panel and its host view, parented to the video entity. */
     void createPanel(Session session, SurfaceEntity videoEntity, Pose pose) {
         contentHost = new FrameLayout(activity);
-        XrPanelViews.setSolidPanelCanvas(activity, contentHost);
+        XrPanelViews.setPanelBackdrop(contentHost);
         panel = PanelEntity.create(
                 session, contentHost,
                 new FloatSize2d(XrPanelPoseSolver.AUXILIARY_WIDTH_METERS,
                         XrPanelPoseSolver.AUXILIARY_HEIGHT_METERS),
                 "xr-session-controls", pose, videoEntity);
-        XrPanelViews.configureSolidPanel(panel);
+        XrPanelViews.configureHostedPanel(panel);
         panel.setEnabled(false);
     }
 
@@ -450,7 +450,6 @@ final class XrSessionSettingsPane {
     private LinearLayout panelColumn() {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(paletteColor(R.color.xr_surface_sunken));
         int padding = dimen(R.dimen.xr_space_xl);
         root.setPadding(padding, padding, padding, padding);
         return root;

@@ -79,9 +79,9 @@ final class XrGlanceStrip {
         LinearLayout root = new LinearLayout(activity);
         root.setOrientation(LinearLayout.HORIZONTAL);
         root.setGravity(Gravity.CENTER_VERTICAL);
+        XrPanelViews.setPanelBackdrop(root);
         root.setPadding(dimen(R.dimen.xr_space_md), dimen(R.dimen.xr_space_xs),
                 dimen(R.dimen.xr_space_md), dimen(R.dimen.xr_space_xs));
-        setSolidPanelCanvas(root);
         root.setClickable(false);
         root.setFocusable(false);
 
@@ -100,7 +100,7 @@ final class XrGlanceStrip {
         glancePanel = PanelEntity.create(host.session(), root,
                 new FloatSize2d(GLANCE_WIDTH_METERS, GLANCE_HEIGHT_METERS),
                 "xr-stream-glance", glancePose(videoHeightMeters), host.videoEntity());
-        XrPanelViews.configureSolidPanel(glancePanel);
+        XrPanelViews.configureHostedPanel(glancePanel);
         glancePanel.setEnabled(true);
         reconcileGlanceLoadTicker();
     }
@@ -216,7 +216,4 @@ final class XrGlanceStrip {
         return XrPanelViews.controlText(activity, text, textSizeResource, color);
     }
 
-    private void setSolidPanelCanvas(View root) {
-        XrPanelViews.setSolidPanelCanvas(activity, root);
-    }
 }

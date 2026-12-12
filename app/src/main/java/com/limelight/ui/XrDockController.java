@@ -144,7 +144,7 @@ final class XrDockController {
         barPanel = PanelEntity.create(
                 host.session(), panelRoot, new FloatSize2d(layout.widthMeters, layout.heightMeters),
                 "xr-control-bar", pose, host.videoEntity());
-        XrPanelViews.configureSolidPanel(barPanel);
+        XrPanelViews.configureHostedPanel(barPanel);
         barFullRasterSize = barPanel.getSizeInPixels();
         if (barFullRasterSize != null) {
             barRasterWidthPixels = barFullRasterSize.getWidth();
@@ -440,7 +440,7 @@ final class XrDockController {
         updateDockGazeTracking();
     }
 
-    /** Keep the opaque collapsed canvas tightly fitted to its existing reveal pill. */
+    /** Keep the collapsed panel tightly fitted to its reveal pill. */
     private void applyDockPanelBounds() {
         if (barPanel == null || barPanel.isDisposed()) {
             return;

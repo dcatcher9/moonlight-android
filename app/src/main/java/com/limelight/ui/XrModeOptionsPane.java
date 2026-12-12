@@ -171,7 +171,7 @@ final class XrModeOptionsPane {
     /** Creates the disabled contextual panel at its minimum height. */
     void createPanel(XrControlPanelLayout layout, float videoHeightMeters) {
         modeOptionsHost = new FrameLayout(activity);
-        setSolidPanelCanvas(modeOptionsHost);
+        XrPanelViews.setPanelBackdrop(modeOptionsHost);
         modeOptionsHeightMeters = XrPanelPlacement.MODE_OPTIONS_MIN_HEIGHT_METERS;
         modeOptionsBaseRasterHeightPixels = 0;
         modeOptionsRasterHeightPixels = 0;
@@ -179,7 +179,7 @@ final class XrModeOptionsPane {
                 host.session(), modeOptionsHost,
                 new FloatSize2d(layout.widthMeters, modeOptionsHeightMeters),
                 "xr-mode-options", host.modeOptionsPose(videoHeightMeters), host.videoEntity());
-        XrPanelViews.configureSolidPanel(modeOptionsPanel);
+        XrPanelViews.configureHostedPanel(modeOptionsPanel);
         modeOptionsPanel.setEnabled(false);
     }
 
@@ -967,10 +967,6 @@ final class XrModeOptionsPane {
 
     private LinearLayout card(int paddingPixels) {
         return XrPanelViews.card(activity, paddingPixels);
-    }
-
-    private void setSolidPanelCanvas(View root) {
-        XrPanelViews.setSolidPanelCanvas(activity, root);
     }
 
     private XrChoiceGroup buildChoiceGroup(List<SessionSettingsModel.Choice> choices,
