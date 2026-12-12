@@ -18,6 +18,7 @@ import com.limelight.LimeLog;
 import com.limelight.binding.video.DecodedSourceIdentityTracker;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.ClientSbsPerformanceSnapshot;
+import com.limelight.utils.ClientSbsPipelineContract;
 import com.limelight.utils.Stereo3DRenderer;
 
 import java.util.function.BooleanSupplier;
@@ -251,6 +252,11 @@ public class StreamContainer extends FrameLayout {
         if (callback != null) {
             callback.onComplete(success);
         }
+    }
+
+    /** Available after initialization, including when the Client SBS renderer is paused. */
+    public ClientSbsPipelineContract getClientSbsPipelineContract() {
+        return mStereoRenderer.getPipelineContract();
     }
 
     /** True only when Client SBS preserves HDR precision through both its GL targets and window. */

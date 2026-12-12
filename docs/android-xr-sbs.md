@@ -203,7 +203,11 @@ launch/resume. Every new connection still requires fresh host confirmation befor
 
 The standard **Video frame pacing** list is the only decoder release-policy control. **Prefer lowest
 latency** nonblockingly drains ready MediaCodec outputs, discards superseded buffers, and immediately
-submits only the newest. **Balanced** alone uses the two-buffer Choreographer queue. **Even** holds
+submits only the newest. **Balanced** alone uses the two-buffer Choreographer queue. It advances
+the target time by one stream interval on each accepted release, preserving the fractional
+display interval across callbacks. At 60 FPS on a 90 Hz callback clock this alternates one and
+two refresh intervals. An effective FPS change or a full interval of backlog resets the phase.
+**Even** holds
 each decoded output until its host frame time plus one delay and then submits it immediately, so
 that frames the host, the network or the decoder finished at uneven moments are shown at the
 host's spacing. The host time is the RTP timestamp of the frame, in milliseconds, carried beside
@@ -216,7 +220,10 @@ is submitted when it is ready and is left out of the measurement, so that a stil
 not lengthen the delay. Two releases are kept four fifths of a
 frame interval apart, so a frame stamped at or before its predecessor's time follows it instead
 of replacing it unseen; only a frame overtaken while this thread was a whole spacing behind is
-discarded. The output dequeue's timeout is the release timer up to 1.5 ms before a release, and
+discarded. After a live change in effective FPS, the output thread resets the timing estimator
+and schedules already-held Even buffers in FIFO order from the current time at the new spacing.
+The durable Surface refresh preference remains independent of this rate. The output dequeue's
+timeout is the release timer up to 1.5 ms before a release, and
 the thread parks for the rest. On the Galaxy XR the latest release in a five-second report still
 runs 1.4-2.9 ms behind its time, and handing a frame to the display takes up to 3-8 ms; polling
 the decoder through the last milliseconds did not improve either. The report gives the average
@@ -911,7 +918,10 @@ the entry: retain the old picture and interpretation, await the authoritative `0
 perform exactly one decoder/surface handoff at the ACKed geometry and the same packed-swap proof.
 Publish the ACKed quality before the mode so the settings callback cannot start a second request.
 A Client tuple that cannot apply live reconnects before any presentation handoff, including on
-regular Sunshine/Apollo hosts. The same pre-transition decision applies to every target mode: a
+regular Sunshine/Apollo hosts. Before entering Client, compare the target against the existing
+renderer's immutable graph and crop contract even when the target already matches the decoder.
+A live resize in a direct mode can change the decoded aspect while the paused renderer keeps
+its original graph. The same pre-transition decision applies to every target mode: a
 Normal/Host AI switch must not ACK an interim current-mode tuple and overwrite the target mode's
 saved resolution before reconnecting into it.
 The Client-entry GL thread holds its mandatory initial draw until that fresh decoder callback, so
@@ -1738,8 +1748,11 @@ For every mode/surface change, test:
   AI saved separately, switching in either direction must reconnect into the target tuple and
   preserve both resolutions.
 - Select distinct resolution/FPS/bitrate tuples for all five modes and confirm they remain isolated.
-  A successfully selected mode whose tuple differs from the live decoder must reconnect into that
-  tuple automatically. Same-tuple switches stay live through the applicable ACK/frame barrier,
+  A mode whose tuple cannot apply live must reconnect into that tuple automatically.
+  After a 2D live resize from 1920×1080 to 2560×1080, selecting a matching 2560×1080 Client
+  tuple must reconnect before decoder handoff. Selecting a Client tuple compatible with the
+  original renderer can still apply live within the decoder envelope.
+  Compatible same-tuple switches stay live through the applicable ACK/frame barrier,
   including exit from packed Game. Selecting Game begins in mono; only validated source readiness
   may widen its encoded stream. Neither Game readiness nor Movie format doubles the desktop.
   Movie format never changes encoded width. Any other pending edits must be

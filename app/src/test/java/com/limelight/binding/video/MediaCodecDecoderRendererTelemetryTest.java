@@ -15,6 +15,32 @@ import org.junit.Test;
 
 public class MediaCodecDecoderRendererTelemetryTest {
     @Test
+    public void liveFpsChangesRetimeEvenBuffersAndResetTheSpacingAndDelayCap() {
+        long now = 10_000_000_000L;
+        MediaCodecDecoderRenderer.DecodedOutputBuffer first =
+                new MediaCodecDecoderRenderer.DecodedOutputBuffer(3, 100, now + 40_000_000);
+        MediaCodecDecoderRenderer.DecodedOutputBuffer second =
+                new MediaCodecDecoderRenderer.DecodedOutputBuffer(4, 200, now + 66_000_000);
+        for (int fps : new int[] {30, 60, 90, 30}) {
+            long interval = 1_000_000_000L / fps;
+            long spacing = interval * 4 / 5;
+            HostTimestampFramePacer pacer = MediaCodecDecoderRenderer.resetFrameTiming(
+                    fps, java.util.Arrays.asList(first, second), now);
+            assertEquals(now, first.releaseTimeNs);
+            assertEquals(now + spacing, second.releaseTimeNs);
+            assertEquals(now + 2 * spacing, pacer.spacedReleaseNs(now, now));
+            // The jitter on the first three late frames exceeds every offered delay cap.
+            pacer.releaseTimeNs(0, now);
+            for (int frame = 1; frame <= 3; frame++) {
+                long hostMs = frame * 1000L / fps;
+                pacer.releaseTimeNs(hostMs, now + (hostMs + 90) * 1_000_000L);
+            }
+            assertEquals(Math.min(2 * interval, 59_000_000L), pacer.delayNs());
+            now += 1_000_000_000L;
+        }
+    }
+
+    @Test
     public void temporaryStreamThrottleDoesNotLowerTheSurfaceCeiling() {
         MediaCodecDecoderRenderer.StreamFrameRateState rates =
                 new MediaCodecDecoderRenderer.StreamFrameRateState();

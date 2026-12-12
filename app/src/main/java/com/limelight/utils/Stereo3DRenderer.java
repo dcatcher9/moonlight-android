@@ -682,6 +682,11 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         }
     }
 
+    /** Remains fixed while another presentation mode changes the decoded stream geometry. */
+    public ClientSbsPipelineContract getPipelineContract() {
+        return pipelineContract;
+    }
+
     /**
      * Whether a live resolution change to {@code width x height} can be absorbed without
      * rebuilding the depth pipeline.

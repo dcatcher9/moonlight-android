@@ -12,6 +12,7 @@ import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 import com.limelight.ui.xrcontrols.XrBitrateRecommendation;
+import com.limelight.utils.ClientSbsPipelineContract;
 
 import java.util.ArrayList;
 import java.util.EnumMap;
@@ -92,6 +93,7 @@ public final class XrSessionSettingsController {
      * replaces it without a reconnect.
      */
     private StreamQualityTuple liveStreamQuality;
+    private ClientSbsPipelineContract clientSbsPipeline;
     private final SharedPreferences startupPreferences;
     private PresentationMode selectedMode;
     /**
@@ -185,6 +187,9 @@ public final class XrSessionSettingsController {
                         : PresentationMode.NORMAL);
         selectedMode = startupMode;
         liveStreamQuality = qualityTuple(appliedModeQuality.get(startupMode));
+        // Before the renderer is attached, use the launch tuple once. A direct-mode ACK
+        // changes liveStreamQuality without rebuilding the Client SBS renderer.
+        clientSbsPipeline = XrLiveApplyClassifier.clientSbsPipelineFor(liveStreamQuality.resolution);
         Map<String, Object> startupOverrides = new java.util.HashMap<>();
         // Keep the connection parser on the exact tuple exposed as live by this controller.
         // Client SBS has a deliberately lighter 1080p/30 default when it has no persisted
@@ -228,6 +233,7 @@ public final class XrSessionSettingsController {
         ModeStreamQualityModel.Builder builder = ModeStreamQualityModel.builder(
                 qualityTuple(applied), qualityTuple(pending), liveStreamQuality,
                 mode == selectedMode)
+                .setTransportReconnectRequired(rendererRequiresReconnect(mode))
                 .setQualityDeltaRequiresReconnect(modeQualityDeltaRequiresReconnect(mode));
         for (SessionSettingsModel.Key key : SessionSettingsModel.Key.values()) {
             if (key.isModeStreamQuality()) {
@@ -258,6 +264,10 @@ public final class XrSessionSettingsController {
     /** The tuple {@code Game} would send to the host for the selected mode. */
     public StreamQualityTuple getSelectedModePendingQuality() {
         return qualityTuple(pendingModeQuality.get(selectedMode));
+    }
+
+    public void setClientSbsPipelineContract(ClientSbsPipelineContract pipeline) {
+        clientSbsPipeline = Objects.requireNonNull(pipeline);
     }
 
     /**
@@ -571,9 +581,9 @@ public final class XrSessionSettingsController {
         return false;
     }
 
-    /** True when the mode's staged tuple differs from the live connection at all. */
+    /** A renderer change can require a restart even at identical wire quality. */
     boolean modeRequiresApply(PresentationMode mode) {
-        return modeHasQualityDelta(mode);
+        return modeHasQualityDelta(mode) || rendererRequiresReconnect(mode);
     }
 
     /**
@@ -689,7 +699,16 @@ public final class XrSessionSettingsController {
     }
 
     boolean modeRequiresReconnect(PresentationMode mode) {
-        return modeQualityDeltaRequiresReconnect(mode);
+        return rendererRequiresReconnect(mode) || modeQualityDeltaRequiresReconnect(mode);
+    }
+
+    private boolean rendererRequiresReconnect(PresentationMode mode) {
+        if (mode != PresentationMode.CLIENT_SBS_AI) {
+            return false;
+        }
+        String resolution = (String) pendingModeQuality.get(mode)
+                .get(SessionSettingsModel.Key.RESOLUTION);
+        return !XrLiveApplyClassifier.clientSbsPipelineMatches(clientSbsPipeline, resolution);
     }
 
     private boolean modeHasQualityDelta(PresentationMode mode) {
@@ -701,12 +720,6 @@ public final class XrSessionSettingsController {
                 mode, qualityTuple(pendingModeQuality.get(mode)), liveStreamQuality,
                 liveVideoModeSupported, liveResolutionMaxWidth, liveResolutionMaxHeight,
                 appliedSharedValues.get(SessionSettingsModel.Key.CODEC));
-    }
-
-    /** Whether two stream sizes can share the same immutable ZipDepth pipeline. */
-    static boolean sameClientSbsPipelineContract(
-            int[] candidate, int[] live) {
-        return XrLiveApplyClassifier.sameClientSbsPipelineContract(candidate, live);
     }
 
     private void addSharedValues(SessionSettingsModel.Builder builder) {

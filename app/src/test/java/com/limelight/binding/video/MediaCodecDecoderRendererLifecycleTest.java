@@ -2,8 +2,10 @@ package com.limelight.binding.video;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doThrow;
@@ -31,6 +33,9 @@ import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 
 import java.time.Duration;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.Semaphore;
+import java.util.concurrent.TimeUnit;
 
 /** Decoder lifecycle edges that need a renderer but no real MediaCodec. */
 @RunWith(RobolectricTestRunner.class)
@@ -73,6 +78,47 @@ public final class MediaCodecDecoderRendererLifecycleTest {
 
         int refreshRate = ReflectionHelpers.getField(renderer, "refreshRate");
         assertEquals(60, refreshRate);
+    }
+
+    @Test
+    public void evenOutputThreadUsesAcknowledgedFpsAndPreservesPhaseForUnchangedFps()
+            throws InterruptedException {
+        PreferenceConfiguration prefs = ReflectionHelpers.getField(renderer, "prefs");
+        prefs.framePacing = PreferenceConfiguration.FRAME_PACING_EVEN;
+        ReflectionHelpers.setField(renderer, "videoDecoder", codec);
+        LinkedBlockingQueue<long[]> observed = new LinkedBlockingQueue<>();
+        Semaphore resume = new Semaphore(0);
+        doAnswer(call -> {
+            // Probe the renderer thread's active pacer, then hold this dequeue across the ACK.
+            HostTimestampFramePacer pacer = ReflectionHelpers.getField(renderer, "frameTimingPacer");
+            observed.add(new long[] {pacer.spacedReleaseNs(0, 0), pacer.spacedReleaseNs(0, 0)});
+            try {
+                resume.acquire();
+            } catch (InterruptedException stopping) {
+                Thread.currentThread().interrupt();
+            }
+            return MediaCodec.INFO_TRY_AGAIN_LATER;
+        }).when(codec).dequeueOutputBuffer(any(MediaCodec.BufferInfo.class), anyLong());
+
+        renderer.updateStreamGeometry(1920, 1080, 30);
+        renderer.start();
+        try {
+            int previousFps = 0;
+            for (int fps : new int[] {30, 60, 60, 90, 30}) {
+                if (previousFps != 0) {
+                    renderer.updateStreamGeometry(1920, 1080, fps);
+                    resume.release();
+                }
+                long[] releases = observed.poll(5, TimeUnit.SECONDS);
+                assertNotNull("Renderer did not reach output dequeue", releases);
+                long spacing = 1_000_000_000L / fps * 4 / 5;
+                assertEquals(previousFps == fps ? 2 * spacing : 0, releases[0]);
+                assertEquals(spacing, releases[1] - releases[0]);
+                previousFps = fps;
+            }
+        } finally {
+            renderer.stop();
+        }
     }
 
     @Test

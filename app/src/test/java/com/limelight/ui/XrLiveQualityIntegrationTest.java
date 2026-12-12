@@ -10,6 +10,7 @@ import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doReturn;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -25,9 +26,13 @@ import com.limelight.Game;
 import com.limelight.R;
 import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.preferences.XrSessionSettingsController;
+import com.limelight.preferences.session.SessionSettingsStore;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.ui.xrcontrols.GameStereoSourceState;
+import com.limelight.ui.xrcontrols.SessionSettingsModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
+import com.limelight.utils.ClientSbsPipelineContract;
 
 import org.junit.After;
 import org.junit.Before;
@@ -121,6 +126,53 @@ public final class XrLiveQualityIntegrationTest {
     public void tearDown() {
         presenter.onDestroy();
         game.finish();
+    }
+
+    @Test
+    public void sameTupleClientEntryAfterDirectResizeReconnectsBeforeTouchingTheDecoder()
+            throws Exception {
+        SessionSettingsStore store = new SessionSettingsStore(game);
+        SessionSettingsStore.PcIdentity pc = new SessionSettingsStore.PcIdentity("pc", "192.0.2.1");
+        SessionSettingsStore.AppIdentity app = new SessionSettingsStore.AppIdentity("7", null, null);
+        assertTrue(store.startNewSession(pc, app, null, 1L));
+        android.content.SharedPreferences globals = game.getSharedPreferences("launch", 0);
+        globals.edit().putString(PreferenceConfiguration.RESOLUTION_PREF_STRING, "1920x1080")
+                .putString(PreferenceConfiguration.FPS_PREF_STRING, "90")
+                .putInt(PreferenceConfiguration.BITRATE_PREF_STRING, 100000).apply();
+        XrSessionSettingsController settings = new XrSessionSettingsController(
+                store, pc, app, globals, store.snapshot(pc, globals));
+        when(container.getClientSbsPipelineContract()).thenReturn(ClientSbsPipelineContract.forStream(
+                PreferenceConfiguration.CLIENT_SBS_DEPTH_MODEL_ZIPDEPTH_BASE_FP16, 16.0 / 9));
+        ReflectionHelpers.setField(game, "streamContainer", container);
+        ReflectionHelpers.setField(game, "xrSessionSettingsController", settings);
+        ReflectionHelpers.setField(game, "hostSessionIdSupported", true);
+        ReflectionHelpers.setField(game, "atomicPresentationV2Supported", true);
+        ReflectionHelpers.callInstanceMethod(game, "configureXrSessionControls");
+        verify(container).getClientSbsPipelineContract();
+        settings.selectModeQualitySetting(PresentationMode.CLIENT_SBS_AI,
+                SessionSettingsModel.Key.RESOLUTION, "2560x1080");
+        settings.selectModeQualitySetting(PresentationMode.CLIENT_SBS_AI,
+                SessionSettingsModel.Key.FRAME_RATE, "90");
+        settings.selectModeQualitySetting(PresentationMode.CLIENT_SBS_AI,
+                SessionSettingsModel.Key.BITRATE, "100000");
+        assertTrue(settings.commitPending());
+        settings.markAutoPreferencesCommitted();
+        XrStreamPresenter.ControlActionListener listener =
+                mock(XrStreamPresenter.ControlActionListener.class);
+        presenter.setControlActionListener(listener);
+        StreamQualityTuple target = new StreamQualityTuple("2560x1080", "90", 100000);
+        assertTrue(presenter.applyLiveStreamQuality(target));
+        ack(MoonBridge.SBS_MODE_OFF, 10, 2560, 1080, 2560, 1080, 9000);
+        frame(2560, 1080);
+        verify(listener).onLiveStreamQualityApplied(PresentationMode.NORMAL, target);
+        settings.notifyLiveStreamQualityApplied(PresentationMode.NORMAL, target);
+        ReflectionHelpers.callInstanceMethod(game, "refreshXrSessionSettingsModels");
+        int before = decoderGeneration;
+        selectMode(PresentationMode.CLIENT_SBS_AI);
+        verify(listener).onPresentationModeNeedsReconnect(PresentationMode.CLIENT_SBS_AI);
+        verify(container, never()).switchToClientSbs(anyBoolean(), anyBoolean(), any());
+        assertEquals(before, decoderGeneration);
+        assertEquals(1, ShadowMoonBridge.getSetVideoModeV2CallCount());
     }
 
     @Test

@@ -463,6 +463,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             return;
         }
 
+        xrSessionSettingsController.setClientSbsPipelineContract(
+                streamContainer.getClientSbsPipelineContract());
         xrSessionSettingsController.setLiveVideoModeSupported(atomicPresentationV2Supported);
         presenter.setHostControlExtensionsSupported(hostSessionIdSupported);
         presenter.setAtomicPresentationV2Supported(atomicPresentationV2Supported);

@@ -19,16 +19,12 @@ final class XrLiveApplyClassifier {
      * <p>v1 rules:</p>
      * <ul>
      *   <li>Bitrate deltas are always live: the host re-clamps its own wire budget.</li>
-     *   <li>Frame-rate deltas are always live: nothing client-side is sized by frame rate.</li>
+     *   <li>Frame-rate deltas apply live. The decoder adopts the acknowledged cadence.</li>
      *   <li>Resolution deltas are live when the new decoded frame fits the decoder's configured
      *       adaptive-playback envelope.</li>
      *   <li>Crossing between landscape and portrait reconnects. Decoder envelopes cover the real
      *       choices in their launch orientation instead of a synthetic square made from both
      *       independent long-axis maxima.</li>
-     *   <li>An <em>aspect</em> change additionally forces a reconnect in Client SBS when it
-     *       changes the ZipDepth aspect-bucket manifest or the independently compiled reprojection
-     *       probe count. Nothing aspect-derived is expensive for 2D or Host SBS AI — the quad
-     *       shape and cached aspect are recomputed on the live path anyway.</li>
      * </ul>
      */
     static boolean qualityDeltaRequiresReconnect(
@@ -63,11 +59,6 @@ final class XrLiveApplyClassifier {
             return false;
         }
         if ((dimensions[0] < dimensions[1]) != (liveDimensions[0] < liveDimensions[1])) {
-            return false;
-        }
-        if (mode == PresentationMode.CLIENT_SBS_AI
-                && !sameClientSbsPipelineContract(dimensions, liveDimensions)) {
-            // The existing renderer cannot swap graphs, depth targets, or compiled shader loops.
             return false;
         }
         // Host SBS AI packs two eyes into one encoded frame, so the decoder sees the 2W x H raster
@@ -107,13 +98,15 @@ final class XrLiveApplyClassifier {
                 : com.limelight.nvstream.jni.MoonBridge.VIDEO_FORMAT_H265;
     }
 
-    /** Whether two stream sizes can share the same immutable ZipDepth pipeline. */
-    static boolean sameClientSbsPipelineContract(
-            int[] candidate, int[] live) {
-        return ClientSbsPipelineContract.sameForStream(
-                CLIENT_MODEL_ID,
-                (double) candidate[0] / Math.max(candidate[1], 1),
-                (double) live[0] / Math.max(live[1], 1));
+    static ClientSbsPipelineContract clientSbsPipelineFor(String resolution) {
+        int[] size = StreamQualityTuple.parseResolutionSize(resolution);
+        return size == null ? null : ClientSbsPipelineContract.forStream(
+                CLIENT_MODEL_ID, (double) size[0] / size[1]);
+    }
+
+    /** This check is independent of any change in wire quality. */
+    static boolean clientSbsPipelineMatches(ClientSbsPipelineContract renderer, String resolution) {
+        return renderer != null && renderer.equals(clientSbsPipelineFor(resolution));
     }
 
     private XrLiveApplyClassifier() {

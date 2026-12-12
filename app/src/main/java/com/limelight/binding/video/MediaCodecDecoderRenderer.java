@@ -445,17 +445,18 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
      * decoder accepts nothing but an IDR until one is admitted.
      */
     private boolean idrRequiredAfterGatedRecovery;
-    private int refreshRate;
+    // ACKs publish effective cadence to both the decoder output and Choreographer threads.
+    private volatile int refreshRate;
     private PreferenceConfiguration prefs;
 
     private long lastNetDataNum;
     private long lastNetDataSampleTimestampMs;
     private boolean hasLastNetDataSample;
-    private static final class DecodedOutputBuffer {
+    static final class DecodedOutputBuffer {
         final int index;
         final long presentationTimeUs;
         /** Even pacing only: the System.nanoTime() at which to release the buffer. */
-        final long releaseTimeNs;
+        long releaseTimeNs;
 
         DecodedOutputBuffer(int index, long presentationTimeUs) {
             this(index, presentationTimeUs, 0L);
@@ -499,7 +500,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     // the thread parks for the rest. Polling the decoder through those last milliseconds was
     // tried and brought the releases no closer to their times.
     private static final long EVEN_PACING_FINAL_WAIT_NS = 1_500_000L;
-    private long lastRenderedFrameTimeNanos;
+    private final BalancedFramePacer balancedFramePacer = new BalancedFramePacer();
     private HandlerThread choreographerHandlerThread;
     private Handler choreographerHandler;
     private final Object frameRenderedCallbackLock = new Object();
@@ -2293,11 +2294,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
         frameTimeNanos -= activity.getWindowManager().getDefaultDisplay().getAppVsyncOffsetNanos();
 
-        // Don't render unless a new frame is due. This prevents microstutter when streaming
-        // at a frame rate that doesn't match the display (such as 60 FPS on 120 Hz).
-        long actualFrameTimeDeltaNs = frameTimeNanos - lastRenderedFrameTimeNanos;
-        long expectedFrameTimeDeltaNs = 800000000 / refreshRate; // within 80% of the next frame
-        if (actualFrameTimeDeltaNs >= expectedFrameTimeDeltaNs) {
+        if (balancedFramePacer.isDue(frameTimeNanos, refreshRate)) {
             // Render up to one frame when in frame pacing mode.
             //
             // NB: Since the queue limit is 2, we won't starve the decoder of output buffers
@@ -2323,7 +2320,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                         LimeLog.info("XR mode transition: fresh IDR output reached render gate");
                     }
 
-                    lastRenderedFrameTimeNanos = frameTimeNanos;
+                    balancedFramePacer.onReleased(frameTimeNanos);
 
                     // Frame pacing renders at most one accepted output per display callback.
                     break;
@@ -2464,6 +2461,19 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         evenPacingReleasesOverOneMs = 0;
     }
 
+    /** The renderer owns Even's queue. Keep held codec leases in order across a live FPS ACK. */
+    static HostTimestampFramePacer resetFrameTiming(
+            int fps, Iterable<DecodedOutputBuffer> evenQueue, long nowNs) {
+        HostTimestampFramePacer pacer = new HostTimestampFramePacer(
+                1_000_000_000L / Math.max(1, fps));
+        if (evenQueue != null) {
+            for (DecodedOutputBuffer output : evenQueue) {
+                output.releaseTimeNs = pacer.spacedReleaseNs(nowNs, nowNs);
+            }
+        }
+        return pacer;
+    }
+
     private void startRendererThread() {
         rendererThread = new Thread() {
             @Override
@@ -2473,13 +2483,18 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
                 final boolean evenPacing =
                         prefs.framePacing == PreferenceConfiguration.FRAME_PACING_EVEN;
-                frameTimingPacer = new HostTimestampFramePacer(
-                        1_000_000_000L / Math.max(1, refreshRate));
+                int pacingFps = -1;
                 frameTimingReportedAtNs = System.nanoTime();
 
                 BufferInfo info = new BufferInfo();
                 while (!stopping) {
                     try {
+                        int effectiveFps = refreshRate;
+                        if (pacingFps != effectiveFps) {
+                            frameTimingPacer = resetFrameTiming(effectiveFps,
+                                    evenPacing ? outputBufferQueue : null, System.nanoTime());
+                            pacingFps = effectiveFps;
+                        }
                         // MediaCodec wakes this call as soon as output is available. A small blocking
                         // timeout therefore preserves minimum latency without polling the codec on an
                         // urgent-display thread thousands of times per second between frames.

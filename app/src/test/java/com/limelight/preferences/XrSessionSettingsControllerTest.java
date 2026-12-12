@@ -1542,6 +1542,46 @@ public final class XrSessionSettingsControllerTest {
     }
 
     @Test
+    public void attachedRendererTakesPrecedenceOverLaunchSettings() {
+        XrSessionSettingsController controller = withFullEnvelope(controller());
+        PresentationMode client = PresentationMode.CLIENT_SBS_AI;
+        stageQuality(controller, client, "1920x1080", "60", "100000");
+        assertFalse(controller.getModeStreamQualityModel(client).requiresReconnectIfSelected());
+        controller.setClientSbsPipelineContract(
+                XrLiveApplyClassifier.clientSbsPipelineFor("2560x1080"));
+        assertTrue(controller.getModeStreamQualityModel(client).requiresReconnectIfSelected());
+        stageQuality(controller, client, "2560x1080", "60", "100000");
+        assertTrue(controller.getModeStreamQualityModel(client).appliesLiveIfSelected());
+    }
+
+    @Test
+    public void directModeResizeDoesNotReplaceThePausedClientRenderer() {
+        XrSessionSettingsController controller = withFullEnvelope(controller());
+        PresentationMode client = PresentationMode.CLIENT_SBS_AI;
+        stageQuality(controller, client, "2560x1080", "60", "100000");
+        stageQuality(controller, PresentationMode.NORMAL, "2560x1080", "60", "100000");
+        assertTrue(controller.selectedModeHasLiveApplicableChange());
+        controller.notifyLiveStreamQualityApplied(controller.getSelectedModePendingQuality());
+        assertTrue(controller.commitPending());
+        controller.markAutoPreferencesCommitted();
+
+        ModeStreamQualityModel target = controller.getModeStreamQualityModel(client);
+        assertEquals(target.liveQuality, target.pendingQuality);
+        assertTrue(target.requiresApplyIfSelected());
+        assertTrue(target.requiresReconnectIfSelected());
+        assertFalse(controller.autoChangesRequireReconnect());
+
+        // Returning to the graph built at launch is still possible with one live request.
+        stageQuality(controller, client, "1920x1080", "60", "100000");
+        assertTrue(controller.getModeStreamQualityModel(client).appliesLiveIfSelected());
+        // A new renderer launched at the saved ultrawide tuple can enter directly.
+        XrSessionSettingsController restarted = withFullEnvelope(controller());
+        assertFalse(restarted.getModeStreamQualityModel(client).requiresReconnectIfSelected());
+        stageQuality(restarted, client, "1920x1080", "60", "100000");
+        assertTrue(restarted.getModeStreamQualityModel(client).requiresReconnectIfSelected());
+    }
+
+    @Test
     public void clientSbsSameBucketResolutionDeltaAppliesLive() {
         // Every standard preset is 16:9, so a preset-to-preset change keeps the depth bucket and
         // needs no model change or shader regeneration — only the color targets are resized.
@@ -1576,27 +1616,27 @@ public final class XrSessionSettingsControllerTest {
         assertTrue(hostAi.selectedModeRequiresReconnect());
     }
 
+    private static boolean clientRendererAccepts(String rendererSize, String candidateSize) {
+        return XrLiveApplyClassifier.clientSbsPipelineMatches(
+                XrLiveApplyClassifier.clientSbsPipelineFor(rendererSize), candidateSize);
+    }
+
     @Test
     public void clientSbsCrossBucketResolutionDeltaRequiresReconnect() {
         // 1920x1080 (16:9) -> 2560x1080 (21:9) selects a different ZipDepth graph and regenerates
         // the reprojection shader source, so it cannot be applied live.
-        assertTrue(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {2560, 1440}, new int[] {1920, 1080}));
-        assertFalse(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {2560, 1080}, new int[] {1920, 1080}));
+        assertTrue(clientRendererAccepts("1920x1080", "2560x1440"));
+        assertFalse(clientRendererAccepts("1920x1080", "2560x1080"));
+        assertFalse(clientRendererAccepts("1920x1080", "1920x0"));
+        assertFalse(clientRendererAccepts("unknown", "1920x1080"));
     }
 
     @Test
     public void clientSbsResizeUsesTheFixedZipDepthContract() {
-        int[] aspect205 = {2050, 1000};
-        int[] aspect237 = {2370, 1000};
-
         // ZipDepth's 896x384 bucket spans both and owns its shader probe interval.
-        assertTrue(XrSessionSettingsController.sameClientSbsPipelineContract(
-                aspect205, aspect237));
+        assertTrue(clientRendererAccepts("2050x1000", "2370x1000"));
         // Its first boundary sits between 2.01 and 2.03.
-        assertFalse(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {2010, 1000}, new int[] {2030, 1000}));
+        assertFalse(clientRendererAccepts("2010x1000", "2030x1000"));
     }
 
     @Test
@@ -1929,30 +1969,24 @@ public final class XrSessionSettingsControllerTest {
 
     @Test
     public void clientSbsPortraitContractReconnectsOnOrientationButNotSameAspectResize() {
-        assertFalse(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {1920, 1080}, new int[] {1080, 1920}));
-        assertTrue(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {1080, 1920}, new int[] {1440, 2560}));
+        assertFalse(clientRendererAccepts("1920x1080", "1080x1920"));
+        assertTrue(clientRendererAccepts("1080x1920", "1440x2560"));
     }
 
     @Test
     public void clientSbsStaysLiveWithinEachZipDepthUltrawideBucket() {
         // 2560x1080 and 5120x2160 select the short-384 21:9 graph.
-        assertTrue(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {2560, 1080}, new int[] {5120, 2160}));
+        assertTrue(clientRendererAccepts("2560x1080", "5120x2160"));
         // 3440x1440 and 3840x1600 select the widest short-384 graph.
-        assertTrue(XrSessionSettingsController.sameClientSbsPipelineContract(
-                new int[] {3440, 1440}, new int[] {3840, 1600}));
+        assertTrue(clientRendererAccepts("3440x1440", "3840x1600"));
     }
 
     @Test
     public void clientSbsCrossesABucketBetweenWidescreenAndUltrawide() {
-        for (int[] widescreen : new int[][] {{1920, 1080}, {2560, 1440}, {3840, 2160}}) {
-            for (int[] ultrawide : new int[][] {{2560, 1080}, {5120, 2160}}) {
-                assertFalse(widescreen[0] + "x" + widescreen[1] + " vs "
-                                + ultrawide[0] + "x" + ultrawide[1],
-                        XrSessionSettingsController.sameClientSbsPipelineContract(
-                                widescreen, ultrawide));
+        for (String widescreen : new String[] {"1920x1080", "2560x1440", "3840x2160"}) {
+            for (String ultrawide : new String[] {"2560x1080", "5120x2160"}) {
+                assertFalse(widescreen + " vs " + ultrawide,
+                        clientRendererAccepts(widescreen, ultrawide));
             }
         }
     }
