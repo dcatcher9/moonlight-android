@@ -87,19 +87,6 @@ class CalibrateZipDepthV2ScaleTest(unittest.TestCase):
         self.assertTrue(all(value > 0.0 for value in floors.values()))
         self.assertGreater(TOOL.production_collapse_floor(), 0.0)
 
-    def test_xr_manifest_model_ids_can_be_read_by_the_calibration_audit(self) -> None:
-        floors = {(384, 672): 0.041, (384, 896): 0.044, (384, 928): 0.046}
-        with tempfile.TemporaryDirectory(prefix="zipdepth-xr-manifest-") as root:
-            manifest = Path(root) / "ClientSbsModelManifest.java"
-            for tier in ("xr-fast", "xr-balanced"):
-                with self.subTest(tier=tier):
-                    manifest.write_text("\n".join(
-                        f'createZipDepthBaseManifest("zipdepth-{tier}-{width}x{height}", '
-                        f'ASSET, SHA256, {width}, {height}, {floor}f);'
-                        for (height, width), floor in floors.items()
-                    ), encoding="utf-8")
-                    self.assertEqual(floors, TOOL.production_floors(manifest))
-
     def test_adaptive_histogram_uses_outer_bin_edges_not_exact_sorted_percentiles(self) -> None:
         depth = np.zeros((10, 10), dtype=np.float32)
         depth[-1, -1] = 100.0

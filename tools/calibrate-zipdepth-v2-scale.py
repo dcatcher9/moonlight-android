@@ -352,7 +352,7 @@ def production_floors(manifest: Path = DEFAULT_CLIENT_MANIFEST) -> dict[tuple[in
     except OSError as error:
         raise CalibrationError(f"Cannot read client manifest {manifest}: {error}") from error
     pattern = re.compile(
-        r'createZipDepthBaseManifest\(\s*"zipdepth-(?:base-static|xr-fast|xr-balanced)-(\d+)x(\d+)"\s*,'
+        r'createZipDepthBaseManifest\(\s*"zipdepth-base-static-(\d+)x(\d+)"\s*,'
         r'\s*\w+\s*,\s*\w+\s*,\s*(\d+)\s*,\s*(\d+)\s*,'
         r'\s*([\d.eE+-]+)f\s*\)'
     )

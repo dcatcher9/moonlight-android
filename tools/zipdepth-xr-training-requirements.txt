@@ -1,8 +1,0 @@
-# CPython 3.12, Windows CUDA/bfloat16 distillation.
---extra-index-url https://download.pytorch.org/whl/cu128
-torch==2.11.0+cu128
-torchvision==0.26.0+cu128
-triton-windows==3.6.0.post26
-numpy==2.4.4
-opencv-python==5.0.0.93
-pillow==12.2.0

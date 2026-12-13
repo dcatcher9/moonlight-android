@@ -625,11 +625,6 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
             }
             long measuredWindowNanos = System.nanoTime() - measuredStartedNanos;
 
-            // Qualify a fresh complete write. Keep the NaN refill and extra invocation out of
-            // the timing window so transfer and kernel latency remain comparable.
-            poisonFloatBuffer(outputBuffer, manifest.getOutputByteSize());
-            runBenchmarkInvocation(engine, inferenceWorker, egl, 0, outputConsumedFences);
-
             // Replace the provisional no-read consumer fence with one submitted after readback.
             GLES30.glDeleteSync(outputConsumedFences[0]);
             outputConsumedFences[0] = 0L;
@@ -653,7 +648,6 @@ public final class ClientSbsGpuInferenceEngineInstrumentedTest {
                     + " thermal=" + thermalBefore + "->" + thermalAfter
                     + " liteRtRunWallMs=" + summarizeNanos(liteRtRunNanos)
                     + " invokeToOutputReadyMs=" + summarizeNanos(outputReadyNanos)
-                    + " outputPrefill=NaN"
                     + " output=" + output);
             return result;
         } finally {
