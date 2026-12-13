@@ -192,6 +192,79 @@ as knowledge-distilled from Depth Anything V2 Large and does not separately stat
 license or analyze that training relationship. Clear the complete redistribution chain before a
 commercial release.
 
+## ZipDepth-XR research student
+
+The research run uses the unfused ZipDepth Base checkpoint above for weight
+projection, feature adapters, and raw depth scale. Depth Anything V2 Large
+supplies shape and edge supervision during joint distillation. The selected
+checkpoint policy is personal or research use.
+
+| Input | Reproducibility pin |
+| --- | --- |
+| ZipDepth architecture source | Commit `91f3fd21e131641f51e8d35736d1958350180e3a`, normalized `architecture.py` SHA-256 `9fd74fa2053da5bd56b2f2eecfdc3a6bf5e5161da0df05c72da3b89f29b77521` |
+| Depth Anything V2 source | Commit `a561b849ebae10a6f5ef49e26c83cbbcd36c71bf` |
+| Depth Anything V2 Large weights | `depth_anything_v2_vitl.pth`, SHA-256 `a7ea19fa0ed99244e67b624c72b8580b7e9553043245905be58796a608eb9345`, CC BY-NC 4.0 |
+| COCO train2017 ZIP | `coco-train2017.zip`, SHA-256 `69a8bb58ea5f8f99d24875f21416de2e9ded3178e903f1f7603e283b9e06d929` |
+| TartanAir Office left camera ZIP | `tartanair-office-image-lcam-front.zip`, SHA-256 `d781fb409160c63dc971f9d33009fa1e6e728d00b8943b8f6725e13d886c0d07` |
+| Corrected local training index | `training-index-disjoint.json`, SHA-256 `59a67b0da5b8eddb4fdee06afa68c4a183348804086b74df3707b8059b23d0d0` |
+| Client SBS ground-truth holdout | 192 frames across eight clips, fingerprint `b5ae05688c5341b80609bc2203847f40a1fee6ea13374d17ef9d974cc638ec59` |
+| Galaxy XR latency gate | `build/zipdepth-xr/zdxr-20261203-144051/results.json`, SHA-256 `94877e7a5433af109189e275fddd3d1cc0d2a77c1cb60910931622f1698511c5` |
+
+The Large weights are available from the [Depth Anything V2 model repository](https://huggingface.co/depth-anything/Depth-Anything-V2-Large/blob/cbbb86a30ce19b5684b7a05155dc7e6cbc7685b9/depth_anything_v2_vitl.pth).
+
+Build `training-index-disjoint.json` with
+[index-zipdepth-xr-data.py](../index-zipdepth-xr-data.py) using `--coco`,
+`--synthetic`, the prepared holdout directory, seed `9821`, and
+`--desktop-overlays 4096`. The manifest includes absolute archive paths
+and records every source-image digest. Regenerate it after moving those
+archives. The decoded-pixel audit includes the source rectangles of
+losslessly padded holdout frames.
+
+The first index, SHA-256
+`52130ccae1f61719159649fc37849453be0d21df726c5162a204493c95047569`,
+contained 48 ArchVizTinyHouseDay source images used in the padded holdout.
+The original and padded versions had different file hashes. Its weights
+are useful for isolated latency and numerical diagnostics. Qualification
+requires a fresh run on the corrected index. The replacement synthetic
+archive comes from the [TartanAir Office environment](https://huggingface.co/datasets/theairlabcmu/tartanair2/tree/main/Office/Data_easy).
+
+Install the pins in [zipdepth-xr-training-requirements.txt](../zipdepth-xr-training-requirements.txt)
+into a Python 3.12 CUDA environment. Pass the verified sources, checkpoints,
+index, pretraining Galaxy XR result, and the natural RGB fixtures from
+`app/build/litert-ab-20261201/optimization/projection/tail` to
+[train-zipdepth-xr.py](../train-zipdepth-xr.py). The corrected RTX 5080 run
+uses `--tier xr_fast --seed 9821 --batch-size 4 --workers 4 --compile inductor
+--feature-alignment-steps 32 --save-every 500`. Set `--steps` to the
+number of indexed examples divided by four, rounded up. The corrected
+index contains 128,704 examples and uses 32,176 steps. Stage 3 retains
+blocks 0, 2, 3, and 4 from the Base encoder after the
+block-drop sensitivity check. On Windows, set `TORCHINDUCTOR_COMPILE_THREADS=1`
+and point `CC` to the installed Triton TinyCC executable when the Triton
+package is outside the Python environment.
+
+Use [export-zipdepth-xr.py](../export-zipdepth-xr.py) with the saved student
+checkpoint and the pins in
+[zipdepth-xr-export-requirements.txt](../zipdepth-xr-export-requirements.txt)
+and [zipdepth-xr-converter-requirements.txt](../zipdepth-xr-converter-requirements.txt).
+The exporter writes the static ONNX, FP32 TFLite, FP16-weight TFLite, and
+graph-specific provenance and parity reports. The acceptance procedure for
+these graphs is in [Client SBS evaluation](../../docs/client-sbs-evaluation.md#zipdepth-xr-student-qualification).
+
+For qualification, pass `--training-run` and `--training-index` with
+`--checkpoint`. The exporter verifies that the run completed on the
+audited index and that every tensor in the portable weights matches
+`latest.pt`. Each export report records SHA-256 hashes for the portable
+weights, training snapshot, run configuration, index, teachers, and graph.
+
+For standalone reproduction, supply a local SDR photo with `--fixture-image`
+in place of the captured tensors from `--fixtures`. The parity report records
+the source file and the prepared Float32 input digests. For the step-12,000
+checkpoint with `--fp16-activation-gain 8`, exporting with COCO train2017
+`000000000009.jpg` (SHA-256
+`35cdfe8259aca40d564baf33ee749d82ce852446bd9574f0c47551d8bfffda99`)
+reproduced all nine ONNX, FP32 TFLite, and FP16-weight TFLite artifact hashes
+from the captured-fixture export.
+
 ## DepthART S448 — retired experiment
 
 - Upstream project: `xuefeng-cvr/DepthART`
