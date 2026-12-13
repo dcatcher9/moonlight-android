@@ -27,6 +27,7 @@ import org.mockito.InOrder;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.Shadows;
 import org.robolectric.annotation.Config;
+import org.robolectric.shadows.ShadowSystemClock;
 import org.robolectric.util.ReflectionHelpers;
 import org.robolectric.util.ReflectionHelpers.ClassParameter;
 
@@ -37,16 +38,22 @@ import org.robolectric.util.ReflectionHelpers.ClassParameter;
 })
 public final class AndroidAudioRendererPrimingTest {
     private AndroidAudioRenderer renderer(AudioTrack track, int actualFrames, int startFrames) {
+        return configure(new AndroidAudioRenderer(ApplicationProvider.getApplicationContext(), 0),
+                track, actualFrames, startFrames);
+    }
+
+    private AndroidAudioRenderer configure(AndroidAudioRenderer renderer, AudioTrack track,
+                                           int actualFrames, int startFrames) {
         Context context = ApplicationProvider.getApplicationContext();
         AudioManager manager = (AudioManager)context.getSystemService(Context.AUDIO_SERVICE);
         Shadows.shadowOf(manager).setNextFocusRequestResponse(AudioManager.AUDIOFOCUS_REQUEST_GRANTED);
-        AndroidAudioRenderer renderer = new AndroidAudioRenderer(context, 0);
         AndroidAudioRendererBackpressureTest.PendingAudioShadow.pendingMs = 0;
         ReflectionHelpers.setField(renderer, "track", track);
         ReflectionHelpers.setField(renderer, "selectedChannelConfig", AudioFormat.CHANNEL_OUT_STEREO);
         ReflectionHelpers.setField(renderer, "selectedChannelCount", 2);
         ReflectionHelpers.setField(renderer, "selectedSampleRate", 48_000);
         ReflectionHelpers.setField(renderer, "selectedBufferSize", 1920);
+        ReflectionHelpers.setField(renderer, "pcmBytesPerFrame", 960);
         ReflectionHelpers.setField(renderer, "audioProcessor", new Pcm16AudioProcessor(0));
         ReflectionHelpers.setField(renderer, "backlogPolicy", new AudioBacklogPolicy(10));
         when(track.getBufferSizeInFrames()).thenReturn(actualFrames);
@@ -145,6 +152,111 @@ public final class AndroidAudioRendererPrimingTest {
         verify(track, never()).write(any(short[].class), anyInt(), anyInt(), anyInt());
         verify(track, never()).play();
         assertEquals(0, (int)ReflectionHelpers.getField(renderer, "primedShortCount"));
+    }
+
+    @Test
+    public void routeOutageBacksOffThenReprimesOnlyAfterFocusReturns() {
+        AudioTrack old = mock(AudioTrack.class);
+        AudioTrack replacement = mock(AudioTrack.class);
+        when(replacement.getState()).thenReturn(AudioTrack.STATE_INITIALIZED);
+        when(replacement.getBufferSizeInFrames()).thenReturn(480);
+        when(replacement.write(any(short[].class), anyInt(), anyInt(), anyInt())).thenReturn(480);
+        int[] attempts = {0};
+        boolean[] available = {false};
+        AndroidAudioRenderer renderer = configure(new AndroidAudioRenderer(
+                ApplicationProvider.getApplicationContext(), 0) {
+            @Override AudioTrack createAudioTrack(int mask, int rate, int bytes, boolean fast) {
+                attempts[0]++;
+                if (!available[0] || fast) throw new IllegalStateException("route down");
+                return replacement;
+            }
+        }, old, 480, 480);
+        when(old.write(any(short[].class), anyInt(), anyInt(), anyInt()))
+                .thenReturn(AudioTrack.ERROR_DEAD_OBJECT);
+        AudioManager.OnAudioFocusChangeListener focus = ReflectionHelpers.getField(
+                renderer, "audioFocusChangeListener");
+        renderer.start();
+        short[] pcm = new short[480];
+        renderer.playDecodedAudio(pcm, pcm.length);
+        verify(old).release();
+        int initial = attempts[0];
+        org.junit.Assert.assertTrue(initial > 0);
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(99));
+        for (int i = 0; i < 50; i++) renderer.playDecodedAudio(pcm, pcm.length);
+        assertEquals(initial, attempts[0]);
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(1));
+        renderer.playDecodedAudio(pcm, pcm.length);
+        assertEquals(initial * 2, attempts[0]);
+        available[0] = true;
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(199));
+        renderer.playDecodedAudio(pcm, pcm.length);
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_LOSS_TRANSIENT);
+        ShadowSystemClock.advanceBy(java.time.Duration.ofMillis(50));
+        renderer.playDecodedAudio(pcm, pcm.length);
+        assertEquals(initial * 2, attempts[0]);
+        focus.onAudioFocusChange(AudioManager.AUDIOFOCUS_GAIN);
+        renderer.playDecodedAudio(pcm, pcm.length);
+        verify(replacement, never()).write(any(short[].class), anyInt(), anyInt(), anyInt());
+        renderer.playDecodedAudio(pcm, pcm.length);
+        verify(replacement, never()).play();
+        renderer.playDecodedAudio(pcm, pcm.length);
+        verify(replacement).play();
+        renderer.cleanup();
+    }
+
+    @Test
+    public void stopDuringRecoveryReleasesCandidateAndCancelsRetries() {
+        AudioTrack old = mock(AudioTrack.class);
+        AudioTrack replacement = mock(AudioTrack.class);
+        when(replacement.getState()).thenReturn(AudioTrack.STATE_INITIALIZED);
+        AndroidAudioRenderer renderer = configure(new AndroidAudioRenderer(
+                ApplicationProvider.getApplicationContext(), 0) {
+            @Override AudioTrack createAudioTrack(int mask, int rate, int bytes, boolean fast) {
+                stop();
+                return replacement;
+            }
+        }, old, 480, 480);
+        when(old.write(any(short[].class), anyInt(), anyInt(), anyInt()))
+                .thenReturn(AudioTrack.ERROR_DEAD_OBJECT);
+        renderer.start();
+        renderer.playDecodedAudio(new short[480], 480);
+        ShadowSystemClock.advanceBy(java.time.Duration.ofSeconds(5));
+        renderer.playDecodedAudio(new short[480], 480);
+        renderer.cleanup();
+        verify(replacement).release();
+        verify(replacement, never()).play();
+        org.junit.Assert.assertNull(ReflectionHelpers.getField(renderer, "track"));
+    }
+
+    @Test
+    public void deadRouteCannotCarryItsPendingRampIntoReplacement() {
+        AudioTrack old = mock(AudioTrack.class);
+        AudioTrack replacement = mock(AudioTrack.class);
+        when(replacement.getState()).thenReturn(AudioTrack.STATE_INITIALIZED);
+        when(replacement.getBufferSizeInFrames()).thenReturn(480);
+        when(replacement.write(any(short[].class), anyInt(), anyInt(), anyInt())).thenReturn(480);
+        AndroidAudioRenderer renderer = configure(new AndroidAudioRenderer(
+                ApplicationProvider.getApplicationContext(), 0) {
+            @Override AudioTrack createAudioTrack(int mask, int rate, int bytes, boolean fast) {
+                return replacement;
+            }
+        }, old, 480, 480);
+        when(old.write(any(short[].class), anyInt(), anyInt(), anyInt()))
+                .thenReturn(480, AudioTrack.ERROR_DEAD_OBJECT);
+        renderer.start();
+        short[] pcm = new short[480];
+        java.util.Arrays.fill(pcm, (short) 7000);
+        renderer.playDecodedAudio(pcm, pcm.length);
+        AndroidAudioRendererBackpressureTest.PendingAudioShadow.pendingMs = 40;
+        renderer.playDecodedAudio(pcm, pcm.length);
+        AndroidAudioRendererBackpressureTest.PendingAudioShadow.pendingMs = 10;
+        renderer.playDecodedAudio(pcm, pcm.length);
+        verify(old).release();
+        java.util.Arrays.fill(pcm, (short) -9000);
+        renderer.playDecodedAudio(pcm, pcm.length);
+        verify(replacement).write(any(short[].class), anyInt(), anyInt(), anyInt());
+        assertEquals(-9000, pcm[0]);
+        renderer.cleanup();
     }
 
     @Test

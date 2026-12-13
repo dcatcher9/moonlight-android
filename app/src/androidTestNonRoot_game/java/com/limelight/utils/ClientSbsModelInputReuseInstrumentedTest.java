@@ -85,6 +85,28 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
     }
 
     @Test
+    public void galaxyXrPortraitIntegratesOnlyContentAndWritesEveryMirroredColumn() {
+        assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
+        try (EglFixture ignored = EglFixture.create()) {
+            for (int contentWidth : new int[]{216, 162}) {
+                try (ClientSbsModelInputCompute sdr =
+                             ClientSbsModelInputCompute.createPortraitForCurrentContext(
+                                     WIDTH, HEIGHT, contentWidth, false);
+                     ClientSbsModelInputCompute hdr =
+                             ClientSbsModelInputCompute.createPortraitForCurrentContext(
+                                     WIDTH, HEIGHT, contentWidth, true)) {
+                    assertNotNull(sdr);
+                    assertNotNull(hdr);
+                    int sourceHeight = contentWidth == 216 ? 1920 : 2560;
+                    runModelInputCase(WIDTH, HEIGHT, 1080, sourceHeight, false, false, sdr);
+                    runModelInputCase(WIDTH, HEIGHT, 1080, sourceHeight, false, true, hdr);
+                    runModelInputCase(WIDTH, HEIGHT, 2160, sourceHeight * 2, false, false, sdr);
+                }
+            }
+        }
+    }
+
+    @Test
     public void galaxyXrRooksComputeRendersBothTransfers() {
         assumeTrue("Requires Galaxy XR", "SM-I610".equals(Build.MODEL));
         try (EglFixture ignored = EglFixture.create();
@@ -239,6 +261,9 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
             int minimum = 255, maximum = 0;
             int differingChannels = 0;
             int candidateMinimum = 255, candidateMaximum = 0;
+            boolean portraitCompute = !direct && compute != null;
+            int contentWidth = sourceWidth * height / sourceHeight;
+            int pad = (width - contentWidth) / 2;
             for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
                 int offset = (y * width + x) * 4;
                 for (int channel = 0; channel < 3; channel++) {
@@ -246,11 +271,19 @@ public final class ClientSbsModelInputReuseInstrumentedTest {
                     minimum = Math.min(minimum, value);
                     maximum = Math.max(maximum, value);
                     int candidate = second.get(offset + channel) & 0xff;
+                    if (portraitCompute) {
+                        // The old fragment integrates each reflected cell in reverse order.
+                        // Allow one rounding code there, but demand byte-identical mirrors.
+                        int phase = Math.floorMod(x - pad, 2 * contentWidth);
+                        int centerX = pad + Math.min(phase, 2 * contentWidth - 1 - phase);
+                        assertEquals(second.get((y * width + centerX) * 4 + channel) & 0xff,
+                                candidate);
+                    }
                     candidateMinimum = Math.min(candidateMinimum, candidate);
                     candidateMaximum = Math.max(candidateMaximum, candidate);
                     if (value != candidate) {
                         differingChannels++;
-                        if (!expectApproximation) {
+                        if (!expectApproximation && !(portraitCompute && Math.abs(value - candidate) <= 1)) {
                             throw new AssertionError("Model RGB differs at " + x + "," + y
                                     + " in " + width + "x" + height + " HDR=" + hdr);
                         }

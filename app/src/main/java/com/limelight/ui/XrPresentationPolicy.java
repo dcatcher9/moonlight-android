@@ -53,8 +53,8 @@ final class XrPresentationPolicy {
                 && (width & 1) == 0 && (height & 1) == 0;
     }
 
-    /** True when bitrate must be costed against a {@code 2W x H} encoded frame: Host SBS AI. */
-    static boolean usesPackedBitrateCost(PresentationMode mode) {
+    /** Only Host AI uses a codec-fitted pair. Game supplies its committed wire width directly. */
+    static boolean usesCodecFittedBitrateCost(PresentationMode mode) {
         return mode == PresentationMode.HOST_SBS_AI;
     }
 
@@ -371,6 +371,17 @@ final class XrPresentationPolicy {
 
     static boolean isPackedWireMode(int wireMode) {
         return wireMode == MoonBridge.SBS_MODE_AI || wireMode == MoonBridge.SBS_MODE_GAME_SBS;
+    }
+
+    /** A non-adaptive decoder can still reconfirm its existing output or change FPS. */
+    static boolean decoderCanAdoptRaster(int width, int height, int[] envelope, int[] current) {
+        if (width <= 0 || height <= 0 || envelope == null) {
+            return false;
+        }
+        if (envelope[0] <= 0 || envelope[1] <= 0) {
+            return current != null && width == current[0] && height == current[1];
+        }
+        return width <= envelope[0] && height <= envelope[1];
     }
 
     /** Exact packed output for two full-resolution Client-SBS eyes, or null when invalid. */

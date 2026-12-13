@@ -23,6 +23,7 @@ final class HostSourceRepeatTracker {
     private final float[][] slotTransforms;
     /** Latched frame sequence of the newest accepted repeat, or zero. */
     long lastProvenRepeatSequence;
+    private long lastProvenRepeatNs;
     long settlingStartedNs;
     boolean settled;
     // Only a successful GPU Near decision confirms valid, settled comparison history. Allocated
@@ -52,7 +53,7 @@ final class HostSourceRepeatTracker {
     /** Forgets the presented source, the settling clock and the owner confirmation. */
     void reset() {
         presented.clear();
-        lastProvenRepeatSequence = 0L;
+        clearRepeatProof();
         settlingStartedNs = 0L;
         settled = false;
         ownerConfirmed = false;
@@ -78,9 +79,36 @@ final class HostSourceRepeatTracker {
     }
 
     /** Extends the transport proof to a newer delivery of the presented source. */
-    void acceptRepeat(DecodedSourceIdentityTracker.Sample latched, long latchedFrameSequence) {
+    void acceptRepeat(DecodedSourceIdentityTracker.Sample latched, long latchedFrameSequence,
+                      long latchedAtNs) {
         presented.copyFrom(latched);
         lastProvenRepeatSequence = latchedFrameSequence;
+        lastProvenRepeatNs = latchedAtNs;
+    }
+
+    void clearRepeatProof() {
+        lastProvenRepeatSequence = 0L;
+        lastProvenRepeatNs = 0L;
+    }
+
+    /**
+     * Bound the first motion after static retention from the last proven observation. This
+     * changes only the display deadline. Unproven frames cannot extend it, even while busy.
+     */
+    long presentationReferenceNs(long capturedAtNs, long nowNs, long decoderEpoch,
+                                 float[] transform, DecodedSourceIdentityTracker.Sample current) {
+        if (lastProvenRepeatNs <= capturedAtNs) return capturedAtNs;
+        if (!ownerConfirmed || lastProvenRepeatNs > nowNs || current.sourceId <= 0
+                || presented.epoch != decoderEpoch || current.epoch != decoderEpoch
+                || current.frameNumber - presented.frameNumber <= 0
+                || (current.sourceId == presented.sourceId
+                    && !DecodedSourceIdentityTracker.isSameSource(presented, current))
+                || !java.util.Arrays.equals(presentedTransform, transform)) {
+            // Crossing an unknown delivery or a transform reset cannot revive a prior proof.
+            lastProvenRepeatNs = 0L;
+            return capturedAtNs;
+        }
+        return lastProvenRepeatNs;
     }
 
     /** Records the color slot just composed in stereo, restarting settling for a new source. */
@@ -100,6 +128,7 @@ final class HostSourceRepeatTracker {
     /** A flat or absent presentation retains no source. */
     void onFlatPresented() {
         presented.clear();
+        lastProvenRepeatNs = 0L;
         settled = false;
     }
 }

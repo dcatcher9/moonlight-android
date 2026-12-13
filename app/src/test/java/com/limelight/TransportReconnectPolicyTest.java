@@ -36,7 +36,7 @@ public final class TransportReconnectPolicyTest {
     }
 
     @Test public void hostTerminationAndRenderingErrorsRemainTerminal() {
-        for (int error : new int[] {0, MoonBridge.ML_ERROR_NO_VIDEO_FRAME,
+        for (int error : new int[] {0, 1, MoonBridge.ML_ERROR_NO_VIDEO_FRAME,
                 MoonBridge.ML_ERROR_UNEXPECTED_EARLY_TERMINATION,
                 MoonBridge.ML_ERROR_PROTECTED_CONTENT, MoonBridge.ML_ERROR_FRAME_CONVERSION}) {
             assertFalse("error " + error,

@@ -10,6 +10,7 @@ import com.limelight.nvstream.http.HostHttpResponseException;
 import com.limelight.nvstream.http.NvApp;
 import com.limelight.nvstream.http.NvHTTP;
 import com.limelight.nvstream.http.LimelightCryptoProvider;
+import com.limelight.shadows.ShadowMoonBridge;
 import org.junit.Test;
 import org.junit.runner.RunWith;
 import org.mockito.InOrder;
@@ -21,6 +22,23 @@ import org.robolectric.util.ReflectionHelpers;
 @Config(sdk = 35, shadows = com.limelight.shadows.ShadowMoonBridge.class)
 public class NvConnectionHostSessionPolicyTest {
     private static final NvApp TARGET = new NvApp("A", "app-a", 7, false);
+
+    @Test public void onlyActiveBridgeOwnerMayResizeDecoderQueue() {
+        NvConnection old = connection(HostSessionLaunchRequest.start());
+        NvConnection active = connection(HostSessionLaunchRequest.start());
+        ReflectionHelpers.setStaticField(NvConnection.class, "nativeBridgeOwner", active);
+        try {
+            active.updateVideoDecoderFrameRate(30);
+            assertEquals(30, ShadowMoonBridge.decoderFps);
+            old.updateVideoDecoderFrameRate(120);
+            active.updateVideoDecoderFrameRate(0);
+            ReflectionHelpers.setField(active, "stopRequested", true);
+            active.updateVideoDecoderFrameRate(90);
+            assertEquals(30, ShadowMoonBridge.decoderFps);
+        } finally {
+            ReflectionHelpers.setStaticField(NvConnection.class, "nativeBridgeOwner", null);
+        }
+    }
 
     @Test public void idleStartRejectsSessionStartedAfterPollOnStandardHost() throws Exception {
         assertRejected(HostSessionLaunchRequest.start(), host(8, "app-b", false, null));
@@ -55,8 +73,14 @@ public class NvConnectionHostSessionPolicyTest {
     }
 
     @Test public void expiredResumeNeverLaunchesWithOldSettings() throws Exception {
-        assertRejected(HostSessionLaunchRequest.resume(host(7, "app-a", true, "old")),
-                host(0, null, true, null));
+        NvHTTP http = acceptingHttp();
+        NvConnection resume = connection(HostSessionLaunchRequest.resume(
+                host(7, "app-a", true, "old")));
+        NvConnection.SessionUnavailableException refusal = assertThrows(
+                NvConnection.SessionUnavailableException.class,
+                () -> resume.startApp(http, host(0, null, true, null), TARGET));
+        assertEquals(HostSessionLaunchRequest.Action.SESSION_ENDED, refusal.reason);
+        verifyNoInteractions(http);
     }
 
     @Test public void sameAppWithNewTokenCannotBeResumed() throws Exception {
@@ -162,7 +186,10 @@ public class NvConnectionHostSessionPolicyTest {
     private static void assertRejected(HostSessionLaunchRequest request,
                                        ComputerDetails current) throws Exception {
         NvHTTP http = acceptingHttp();
-        assertFalse(connection(request).startApp(http, current, TARGET));
+        NvConnection.SessionUnavailableException refusal = assertThrows(
+                NvConnection.SessionUnavailableException.class,
+                () -> connection(request).startApp(http, current, TARGET));
+        assertEquals(HostSessionLaunchRequest.Action.SESSION_CHANGED, refusal.reason);
         verifyNoInteractions(http);
     }
 

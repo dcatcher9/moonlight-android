@@ -12,6 +12,7 @@ import com.limelight.nvstream.input.KeyboardPacket;
 import com.limelight.utils.KeyMapper;
 
 import java.util.Arrays;
+import java.util.function.IntConsumer;
 
 /**
  * Class to translate a Android key code into the codes GFE is expecting
@@ -144,8 +145,14 @@ public class KeyboardTranslator implements InputManager.InputDeviceListener {
     }
 
     private final SparseArray<KeyboardMapping> keyboardMappings = new SparseArray<>();
+    private final IntConsumer deviceRemoved;
 
     public KeyboardTranslator() {
+        this(null);
+    }
+
+    public KeyboardTranslator(IntConsumer deviceRemoved) {
+        this.deviceRemoved = deviceRemoved;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             for (int deviceId : InputDevice.getDeviceIds()) {
                 InputDevice device = InputDevice.getDevice(deviceId);
@@ -437,6 +444,7 @@ public class KeyboardTranslator implements InputManager.InputDeviceListener {
     @Override
     public void onInputDeviceRemoved(int index) {
         keyboardMappings.remove(index);
+        if (deviceRemoved != null) deviceRemoved.accept(index);
     }
 
     @Override

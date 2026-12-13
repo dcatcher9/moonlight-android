@@ -100,7 +100,7 @@ public class HostSourceRepeatTrackerTest {
         tracker.ownerConfirmed = true;
         tracker.settled = true;
 
-        tracker.acceptRepeat(sample(7, 101), 55L);
+        tracker.acceptRepeat(sample(7, 101), 55L, 2_000L);
 
         assertEquals(101, tracker.presented.frameNumber);
         assertEquals(55L, tracker.lastProvenRepeatSequence);
@@ -108,6 +108,15 @@ public class HostSourceRepeatTrackerTest {
         assertTrue(tracker.settled);
         assertEquals(1_000L, tracker.settlingStartedNs);
         assertTrue(tracker.matchesPresented(transform, sample(7, 102), EPOCH));
+    }
+
+    @Test
+    public void ambiguousTokenWrapCannotExtendThePresentationDeadline() {
+        present(0, 7, 100, 1_000L);
+        tracker.ownerConfirmed = true;
+        tracker.acceptRepeat(sample(7, 101), 55L, 2_000L);
+        assertEquals(1_000L, tracker.presentationReferenceNs(1_000L, 3_000L, EPOCH,
+                transform, sample(7, 101 + 65_535)));
     }
 
     @Test

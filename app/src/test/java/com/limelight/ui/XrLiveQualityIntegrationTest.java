@@ -111,6 +111,7 @@ public final class XrLiveQualityIntegrationTest {
         doNothing().when(game).updateDecoderStreamGeometry(anyInt(), anyInt(), anyInt());
         doNothing().when(game).updateDecoderSurfaceFrameRateCeiling(anyInt());
         doAnswer(call -> decoderDimensions).when(game).getDecoderOutputDimensions();
+        doReturn(new int[] {8192, 2160}).when(game).getDecoderAdaptiveEnvelope();
         doAnswer(call -> {
             boolean adopted = presenter.setHostSurfaceSize(call.getArgument(0),
                     call.getArgument(1), call.getArgument(2));
@@ -131,6 +132,24 @@ public final class XrLiveQualityIntegrationTest {
     @Test
     public void sameTupleClientEntryAfterDirectResizeReconnectsBeforeTouchingTheDecoder()
             throws Exception {
+        checkUltraWideEntryAfterDirectResize(PresentationMode.CLIENT_SBS_AI, "90");
+    }
+
+    @Test
+    public void sameTupleHostAiEntryAfterDirectResizeNeedsMoreThanTheMonoEnvelope()
+            throws Exception {
+        checkUltraWideEntryAfterDirectResize(PresentationMode.HOST_SBS_AI, "90");
+    }
+
+    @Test
+    public void fpsOnlyGameEntryAfterDirectResizeStillNeedsSpaceForBothEyes()
+            throws Exception {
+        checkUltraWideEntryAfterDirectResize(PresentationMode.GAME_3D, "60");
+    }
+
+    private void checkUltraWideEntryAfterDirectResize(PresentationMode mode, String fps)
+            throws Exception {
+        doReturn(new int[] {3840, 1080}).when(game).getDecoderAdaptiveEnvelope();
         SessionSettingsStore store = new SessionSettingsStore(game);
         SessionSettingsStore.PcIdentity pc = new SessionSettingsStore.PcIdentity("pc", "192.0.2.1");
         SessionSettingsStore.AppIdentity app = new SessionSettingsStore.AppIdentity("7", null, null);
@@ -147,13 +166,14 @@ public final class XrLiveQualityIntegrationTest {
         ReflectionHelpers.setField(game, "xrSessionSettingsController", settings);
         ReflectionHelpers.setField(game, "hostSessionIdSupported", true);
         ReflectionHelpers.setField(game, "atomicPresentationV2Supported", true);
+        ReflectionHelpers.setField(game, "gameProviderV1Supported", true);
         ReflectionHelpers.callInstanceMethod(game, "configureXrSessionControls");
         verify(container).getClientSbsPipelineContract();
-        settings.selectModeQualitySetting(PresentationMode.CLIENT_SBS_AI,
+        settings.selectModeQualitySetting(mode,
                 SessionSettingsModel.Key.RESOLUTION, "2560x1080");
-        settings.selectModeQualitySetting(PresentationMode.CLIENT_SBS_AI,
-                SessionSettingsModel.Key.FRAME_RATE, "90");
-        settings.selectModeQualitySetting(PresentationMode.CLIENT_SBS_AI,
+        settings.selectModeQualitySetting(mode,
+                SessionSettingsModel.Key.FRAME_RATE, fps);
+        settings.selectModeQualitySetting(mode,
                 SessionSettingsModel.Key.BITRATE, "100000");
         assertTrue(settings.commitPending());
         settings.markAutoPreferencesCommitted();
@@ -168,11 +188,84 @@ public final class XrLiveQualityIntegrationTest {
         settings.notifyLiveStreamQualityApplied(PresentationMode.NORMAL, target);
         ReflectionHelpers.callInstanceMethod(game, "refreshXrSessionSettingsModels");
         int before = decoderGeneration;
-        selectMode(PresentationMode.CLIENT_SBS_AI);
-        verify(listener).onPresentationModeNeedsReconnect(PresentationMode.CLIENT_SBS_AI);
+        selectMode(mode);
+        verify(listener).onPresentationModeNeedsReconnect(mode);
         verify(container, never()).switchToClientSbs(anyBoolean(), anyBoolean(), any());
         assertEquals(before, decoderGeneration);
         assertEquals(1, ShadowMoonBridge.getSetVideoModeV2CallCount());
+    }
+
+    @Test
+    public void ackFirstClientSwapBeforeDecoderSettlesOnce() throws Exception {
+        checkAckFirstClientEntry(true);
+    }
+
+    @Test
+    public void ackFirstClientDecoderBeforeSwapSettlesOnce() throws Exception {
+        checkAckFirstClientEntry(false);
+    }
+
+    private void checkAckFirstClientEntry(boolean swapFirst) throws Exception {
+        selectMode(PresentationMode.HOST_SBS_AI);
+        ack(MoonBridge.SBS_MODE_AI, 10, 1920, 1080, 3840, 1080, 9000);
+        frame(3840, 1080);
+        persisted.clear();
+        ArgumentCaptor<Runnable> swap = ArgumentCaptor.forClass(Runnable.class);
+        when(container.completeClientSbsModeSwitchAfterSwap(swap.capture())).thenReturn(true);
+        doAnswer(call -> {
+            ((StreamContainer.SurfaceSwitchCallback) call.getArgument(2)).onComplete(true);
+            return null;
+        }).when(container).switchToClientSbs(anyBoolean(), anyBoolean(), any());
+        selectMode(PresentationMode.CLIENT_SBS_AI);
+        ack(MoonBridge.SBS_MODE_OFF, 11, 1920, 1080, 1920, 1080, 9000);
+        if (swapFirst) {
+            swap.getValue().run();
+        } else {
+            frame(1920, 1080);
+        }
+        assertTrue(presenter.isStreamQualityTransactionBusy());
+        assertEquals(PresentationMode.HOST_SBS_AI,
+                ReflectionHelpers.getField(presenter, "currentPresenterMode"));
+        assertTrue(persisted.isEmpty());
+        if (swapFirst) {
+            frame(1920, 1080);
+        } else {
+            swap.getValue().run();
+        }
+        assertFalse(presenter.isStreamQualityTransactionBusy());
+        Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(2100));
+        assertEquals(PresentationMode.CLIENT_SBS_AI,
+                ReflectionHelpers.getField(presenter, "currentPresenterMode"));
+        assertEquals(1, persisted.size());
+        assertEquals(0, resyncs);
+    }
+
+    @Test
+    public void sameLogicalTupleStillChecksHostAndFutureGamePackedRaster() throws Exception {
+        presenter.setGameProviderV1Supported(true);
+        doReturn(new int[] {2560, 1080}).when(game).getDecoderAdaptiveEnvelope();
+        XrStreamPresenter.ControlActionListener listener =
+                mock(XrStreamPresenter.ControlActionListener.class);
+        presenter.setControlActionListener(listener);
+        for (PresentationMode target : new PresentationMode[] {
+                PresentationMode.HOST_SBS_AI, PresentationMode.GAME_3D}) {
+            selectMode(target);
+            verify(listener).onPresentationModeNeedsReconnect(target);
+            assertFalse(presenter.isStreamQualityTransactionBusy());
+        }
+        assertEquals(0, decoderGeneration);
+        assertEquals(0, ShadowMoonBridge.getSetVideoModeV2CallCount());
+    }
+
+    @Test
+    public void exactAckOutsideDecoderLimitsDoesNotAdoptOrResize() throws Exception {
+        selectMode(PresentationMode.HOST_SBS_AI);
+        doReturn(new int[] {2560, 1080}).when(game).getDecoderAdaptiveEnvelope();
+        ack(MoonBridge.SBS_MODE_AI, 10, 1920, 1080, 3840, 1080, 9000);
+        assertEquals(1, resyncs);
+        verify(game, never()).updateDecoderStreamGeometry(anyInt(), anyInt(), anyInt());
+        verify(container, never()).resizeHostSbsSurface(anyBoolean(), anyInt(), anyInt(), any());
+        assertTrue(persisted.isEmpty());
     }
 
     @Test

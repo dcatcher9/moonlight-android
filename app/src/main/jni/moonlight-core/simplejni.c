@@ -251,6 +251,26 @@ Java_com_limelight_nvstream_jni_MoonBridge_getPendingVideoFrames(JNIEnv *env, jc
     return LiGetPendingVideoFrames();
 }
 
+JNIEXPORT void JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_setVideoDecoderFrameRate(JNIEnv *env, jclass clazz, jint fps) {
+    LiSetVideoDecoderFrameRate(fps);
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_getVideoDecoderDroppedFrames(JNIEnv *env, jclass clazz) {
+    return LiGetVideoDecoderDroppedFrames();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_getVideoFrameGaps(JNIEnv *env, jclass clazz) {
+    return LiGetVideoFrameGaps();
+}
+
+JNIEXPORT jlong JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_getVideoFramesReceived(JNIEnv *env, jclass clazz) {
+    return LiGetVideoFramesReceived();
+}
+
 JNIEXPORT jint JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_testClientConnectivity(JNIEnv *env, jclass clazz, jstring testServerHostName, jint referencePort, jint testFlags) {
     int ret;

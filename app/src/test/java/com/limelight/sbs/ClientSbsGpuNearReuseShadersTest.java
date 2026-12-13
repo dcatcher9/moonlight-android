@@ -84,6 +84,10 @@ public class ClientSbsGpuNearReuseShadersTest {
         assertTrue(shader.contains("nonfinite != 0u"));
         assertTrue(shader.contains("admitted >= 64u"));
         assertTrue(shader.contains("strong * 4u > admitted * 3u"));
+        assertTrue(shader.contains("admitted >= 64u ? strong - min(strong, 4u) : 0u"));
+        assertTrue(shader.contains("rejected.w >= 3u && rejected.z > 128u"));
+        assertTrue(shader.contains("rejected.z * 4u > evidence.y + 64u"));
+        assertTrue(shader.contains("else if (highContrast) reason = REASON_CONTENT_STRONG"));
         assertTrue(shader.contains("evidence.y * 10u <= evidence.x"));
         assertTrue(shader.contains("evidence.z * 40u <= evidence.x"));
         assertTrue(shader.contains("uint ownerRejectionReason()"));

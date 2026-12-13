@@ -17,6 +17,8 @@ import com.limelight.nvstream.jni.MoonBridge;
 
 public class AndroidAudioRenderer implements AudioRenderer {
     private static final long DROP_LOG_INTERVAL_MS = 5_000;
+    private static final int INITIAL_RECOVERY_DELAY_MS = 100;
+    private static final int MAX_RECOVERY_DELAY_MS = 2_000;
     private static final int MAX_WRITE_WAIT_MS = AudioBacklogPolicy.MAX_PENDING_AUDIO_MS;
 
     private final int audioBoostDb;
@@ -35,6 +37,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private int startThresholdShortCount;
     private final PlaybackThreadPriority playbackPriority =
             new PlaybackThreadPriority(Process.THREAD_PRIORITY_AUDIO);
+    private final PcmBacklogSmoother backlogSmoother = new PcmBacklogSmoother();
     private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener =
             this::handleAudioFocusChange;
     private final PcmWriter trackWriter = (audioData, offset, shortCount) -> {
@@ -46,10 +49,16 @@ public class AndroidAudioRenderer implements AudioRenderer {
             // A nonblocking write keeps stop/focus callbacks and overload recovery independent
             // of a stalled mixer. The lock covers only the immediate write, never a retry wait.
             int written = writingTrack.write(audioData, offset, shortCount, AudioTrack.WRITE_NON_BLOCKING);
-            if (!trackPlaying && written >= 0 && written <= shortCount
-                    && written % this.selectedChannelCount == 0
-                    && started && hasAudioFocus
-                    && track == writingTrack && playbackGeneration == writingGeneration) {
+            if (written < 0 || written > shortCount || written % this.selectedChannelCount != 0
+                    || !started || !hasAudioFocus
+                    || track != writingTrack || playbackGeneration != writingGeneration) {
+                return written;
+            }
+            if (written > 0) {
+                // Only this prefix reached the route. The rest may still be dropped mid-write.
+                backlogSmoother.accepted(audioData, offset + written, this.selectedChannelCount);
+            }
+            if (!trackPlaying) {
                 primedShortCount = (int)Math.min(Integer.MAX_VALUE, (long)primedShortCount + written);
                 // A short nonblocking transfer also proves the current route's buffer is full.
                 // This avoids waiting forever if a route change reduced the configured capacity.
@@ -88,6 +97,10 @@ public class AndroidAudioRenderer implements AudioRenderer {
     private int selectedSampleRate;
     private int selectedBufferSize;
     private boolean selectedLowLatency;
+    private int pcmBytesPerFrame;
+    // A positive delay marks a dead track awaiting a retry by the single AudioDec owner.
+    private int recoveryDelayMs;
+    private long retryTrackAtMs;
     private Pcm16AudioProcessor audioProcessor;
     private AudioBacklogPolicy backlogPolicy;
 
@@ -113,8 +126,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
         return attributesBuilder.build();
     }
 
-    private AudioTrack createAudioTrack(int channelConfig, int sampleRate, int bufferSize,
-                                        boolean lowLatency) {
+    AudioTrack createAudioTrack(int channelConfig, int sampleRate, int bufferSize,
+                                boolean lowLatency) {
         AudioAttributes attributes = createPlaybackAttributes(lowLatency);
         AudioFormat format = new AudioFormat.Builder()
                 .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
@@ -165,62 +178,76 @@ public class AndroidAudioRenderer implements AudioRenderer {
         }
 
         LimeLog.info("Audio channel config: " + String.format("0x%X", channelConfig));
-        int bytesPerFrame = audioConfiguration.channelCount * samplesPerFrame * 2;
+        selectedChannelConfig = channelConfig;
+        selectedChannelCount = audioConfiguration.channelCount;
+        selectedSampleRate = sampleRate;
+        pcmBytesPerFrame = audioConfiguration.channelCount * samplesPerFrame * 2;
+        return openAudioTrack(false, playbackGeneration) ? 0 : -2;
+    }
 
-        // Try small/large buffers in low-latency mode, then repeat in standard mode.
+    private boolean canRecoverLocked(long generation) {
+        return started && hasAudioFocus && playbackGeneration == generation
+                && track == null && recoveryDelayMs > 0;
+    }
+
+    private boolean openAudioTrack(boolean recovering, long generation) {
+        int sampleRate = selectedSampleRate;
+        int channelConfig = selectedChannelConfig;
+        int bytesPerFrame = pcmBytesPerFrame;
+        // Re-evaluate the current output route, including the standard latency fallback.
         for (int i = 0; i < 4; i++) {
+            if (recovering) {
+                synchronized (stateLock) {
+                    if (!canRecoverLocked(generation)) return false;
+                }
+            }
             boolean lowLatency = i < 2;
-            int bufferSize;
-            if (i == 0 || i == 2) {
-                bufferSize = bytesPerFrame * 2;
-            }
-            else {
-                bufferSize = Math.max(AudioTrack.getMinBufferSize(sampleRate, channelConfig,
-                        AudioFormat.ENCODING_PCM_16BIT), bytesPerFrame * 2);
-                bufferSize = ((bufferSize + bytesPerFrame - 1) / bytesPerFrame) * bytesPerFrame;
-            }
-
-            if (AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC) != sampleRate
-                    && lowLatency) {
-                continue;
-            }
-
             AudioTrack candidate = null;
             try {
+                if (lowLatency && AudioTrack.getNativeOutputSampleRate(AudioManager.STREAM_MUSIC) != sampleRate) {
+                    continue;
+                }
+                int bufferSize = bytesPerFrame * 2;
+                if (i % 2 != 0) {
+                    int minBuffer = AudioTrack.getMinBufferSize(sampleRate, channelConfig,
+                            AudioFormat.ENCODING_PCM_16BIT);
+                    if (minBuffer <= bufferSize) continue; // same size just failed
+                    bufferSize = ((minBuffer + bytesPerFrame - 1) / bytesPerFrame) * bytesPerFrame;
+                }
                 candidate = createAudioTrack(channelConfig, sampleRate, bufferSize, lowLatency);
                 if (candidate.getState() != AudioTrack.STATE_INITIALIZED) {
                     throw new IllegalStateException("AudioTrack failed to initialize");
                 }
 
-                selectedChannelConfig = channelConfig;
-                selectedChannelCount = audioConfiguration.channelCount;
-                selectedSampleRate = sampleRate;
-                selectedBufferSize = bufferSize;
-                selectedLowLatency = lowLatency;
-                int actualBufferFrames;
                 synchronized (stateLock) {
+                    // The route may have taken time to open while focus or ownership changed.
+                    if (recovering && !canRecoverLocked(generation)) return false;
+                    selectedBufferSize = bufferSize;
+                    selectedLowLatency = lowLatency;
+                    int actualBufferFrames = preparePlaybackLocked(candidate);
+                    audioProcessor = new Pcm16AudioProcessor(audioBoostDb);
+                    backlogPolicy = new AudioBacklogPolicy((int) (actualBufferFrames * 1000L / sampleRate));
+                    logAudioTrackConfiguration(candidate, actualBufferFrames);
+                    recoveryDelayMs = 0;
                     playbackGeneration++;
                     track = candidate;
-                    actualBufferFrames = preparePlaybackLocked(candidate);
+                    candidate = null; // ownership transferred
                 }
-                audioProcessor = new Pcm16AudioProcessor(audioBoostDb);
-                backlogPolicy = new AudioBacklogPolicy((int) (actualBufferFrames * 1000L / sampleRate));
-                logAudioTrackConfiguration(candidate, actualBufferFrames);
-                break;
+                return true;
             }
             catch (Exception e) {
                 LimeLog.warning("Audio track setup attempt failed: " + e.getMessage());
+            }
+            finally {
                 if (candidate != null) {
                     try {
                         candidate.release();
                     }
                     catch (Exception ignored) {}
                 }
-                track = null;
             }
         }
-
-        return track != null ? 0 : -2;
+        return false;
     }
 
     private void logAudioTrackConfiguration(AudioTrack audioTrack, int actualBufferFrames) {
@@ -252,6 +279,11 @@ public class AndroidAudioRenderer implements AudioRenderer {
 
     @Override
     public void playDecodedAudio(short[] audioData, int validShortCount) {
+        if (track == null) {
+            // Don't retain PCM across a route change or block future callbacks in a retry loop.
+            if (audioData != null && validShortCount > 0) retryDeadAudioTrack();
+            return;
+        }
         final AudioTrack failedTrack;
         final Pcm16AudioProcessor processor;
         final long generation;
@@ -278,12 +310,14 @@ public class AndroidAudioRenderer implements AudioRenderer {
             return;
         }
 
+        backlogSmoother.beginPacket(generation);
         int pendingDurationMs = MoonBridge.getPendingAudioDuration();
         if (backlogPolicy.shouldDrop(pendingDurationMs)) {
             recordDroppedAudio(boundedShortCount, pendingDurationMs);
             return;
         }
         processor.process(audioData, boundedShortCount);
+        backlogSmoother.smooth(audioData, boundedShortCount, selectedChannelCount, selectedSampleRate);
         writingTrack = failedTrack;
         writingGeneration = generation;
         int writeResult;
@@ -316,6 +350,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
     }
 
     private void recordDroppedAudio(int shortCount, int pendingDurationMs) {
+        backlogSmoother.dropped(shortCount / selectedChannelCount);
         long durationMs = Math.max(1L,
                 shortCount * 1_000L / Math.max(1L,
                         (long) selectedSampleRate * selectedChannelCount));
@@ -340,7 +375,8 @@ public class AndroidAudioRenderer implements AudioRenderer {
         }
         LimeLog.warning("Audio backlog recovered after a complete PCM write; queue before write: "
                 + admissionPendingDurationMs + " ms; dropped "
-                + droppedAudioBlocks + " blocks (~" + droppedAudioDurationMs + " ms)");
+                + droppedAudioBlocks + " blocks (~" + droppedAudioDurationMs + " ms)"
+                + " pcm_join=" + backlogSmoother.currentJoin());
         resetDropCounters();
     }
 
@@ -479,6 +515,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
                 audioFocusRequested = false;
             }
             if (track == null) {
+                if (!gainedFocus) playbackGeneration++;
                 return;
             }
 
@@ -512,6 +549,7 @@ public class AndroidAudioRenderer implements AudioRenderer {
             }
             started = false;
             hasAudioFocus = false;
+            recoveryDelayMs = 0;
             playbackGeneration++;
             clearPlaybackPrimingLocked();
             if (backlogPolicy != null) {
@@ -571,30 +609,33 @@ public class AndroidAudioRenderer implements AudioRenderer {
             if (failedTrack == null || track != failedTrack) {
                 return;
             }
-
             playbackGeneration++;
-            try {
-                failedTrack.release();
-            }
-            catch (Exception ignored) {}
+            track = null;
+            clearPlaybackPrimingLocked();
+            recoveryDelayMs = started ? INITIAL_RECOVERY_DELAY_MS : 0;
+            retryTrackAtMs = 0;
+        }
+        try {
+            failedTrack.release();
+        }
+        catch (Exception ignored) {}
+        retryDeadAudioTrack();
+    }
 
-            try {
-                AudioTrack replacement = createAudioTrack(selectedChannelConfig,
-                        selectedSampleRate, selectedBufferSize, selectedLowLatency);
-                if (replacement.getState() != AudioTrack.STATE_INITIALIZED) {
-                    replacement.release();
-                    throw new IllegalStateException("replacement AudioTrack failed to initialize");
-                }
-                track = replacement;
-                int actualBufferFrames = preparePlaybackLocked(replacement);
-                backlogPolicy = new AudioBacklogPolicy((int) (actualBufferFrames * 1000L
-                        / selectedSampleRate));
-                LimeLog.info("Recovered dead AudioTrack");
-                logAudioTrackConfiguration(replacement, actualBufferFrames);
-            }
-            catch (Exception e) {
-                track = null;
-                LimeLog.severe("Unable to recover dead AudioTrack: " + e.getMessage());
+    private void retryDeadAudioTrack() {
+        long generation;
+        synchronized (stateLock) {
+            generation = playbackGeneration;
+            if (!canRecoverLocked(generation) || SystemClock.elapsedRealtime() < retryTrackAtMs) return;
+        }
+        if (openAudioTrack(true, generation)) {
+            LimeLog.info("Recovered dead AudioTrack");
+            return;
+        }
+        synchronized (stateLock) {
+            if (canRecoverLocked(generation)) {
+                retryTrackAtMs = SystemClock.elapsedRealtime() + recoveryDelayMs;
+                recoveryDelayMs = Math.min(MAX_RECOVERY_DELAY_MS, recoveryDelayMs * 2);
             }
         }
     }

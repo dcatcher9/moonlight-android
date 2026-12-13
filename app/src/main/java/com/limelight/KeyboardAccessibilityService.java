@@ -24,25 +24,17 @@ public class KeyboardAccessibilityService extends AccessibilityService {
         int keyCode = event.getKeyCode();
 //        Toast.makeText(getApplicationContext(),"scancode:"+event.getScanCode()+",code:"+event.getKeyCode(),Toast.LENGTH_LONG).show();
         //主要解决系统自带快捷键在pc端无法使用问题 home键 scancode=172 code- 3
-        if (Game.instance != null && Game.instance.connected && !BLACKLIST_KEYS.contains(keyCode)) {
-
-            if (action == KeyEvent.ACTION_DOWN) {
-                //fix 小米平板esc键按钮映射错误 KEYCODE_BACK=4
-                if(event.getScanCode()==1){
-                    Game.instance.handleKeyDown(new KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ESCAPE));
-                    return true;
-                }
-                Game.instance.handleKeyDown(event);
-                return true;
-            } else if (action == KeyEvent.ACTION_UP) {
-                //fix 小米平板esc键按钮映射错误 KEYCODE_BACK=4
-                if(event.getScanCode()==1){
-                    Game.instance.handleKeyUp(new KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ESCAPE));
-                    return true;
-                }
-                Game.instance.handleKeyUp(event);
-                return true;
+        Game game = Game.instance;
+        if (game != null && game.acceptsKeyboardInput() && !BLACKLIST_KEYS.contains(keyCode)
+                && (action == KeyEvent.ACTION_DOWN || action == KeyEvent.ACTION_UP)) {
+            // Some devices report physical Escape as Back. Preserve the device and scan code
+            // so unplugging that keyboard can still release its key.
+            if (event.getScanCode() == 1 && keyCode != KeyEvent.KEYCODE_ESCAPE) {
+                event = new KeyEvent(event.getDownTime(), event.getEventTime(), action,
+                        KeyEvent.KEYCODE_ESCAPE, event.getRepeatCount(), event.getMetaState(),
+                        event.getDeviceId(), event.getScanCode(), event.getFlags(), event.getSource());
             }
+            return action == KeyEvent.ACTION_DOWN ? game.handleKeyDown(event) : game.handleKeyUp(event);
         }
 
         return super.onKeyEvent(event);

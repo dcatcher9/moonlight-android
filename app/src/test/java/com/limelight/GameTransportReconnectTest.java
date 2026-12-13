@@ -42,14 +42,21 @@ import java.time.Duration;
         com.limelight.shadows.ShadowMoonBridge.class,
         com.limelight.shadows.ShadowGameManager.class,
         GameTransportReconnectTest.ShadowAppCompatStop.class,
+        GameTransportReconnectTest.ShadowFragmentPause.class,
 })
 public final class GameTransportReconnectTest {
     // These tests attach Game without starting its decoder/XR setup. Its real onStop logic runs;
     // only AndroidX's uninitialized base lifecycle is replaced, like the native platform shadows.
     @Implements(AppCompatActivity.class)
-    public static final class ShadowAppCompatStop extends org.robolectric.shadows.ShadowActivity {
+    public static final class ShadowAppCompatStop extends ShadowFragmentPause {
         @Implementation protected void onStart() { }
         @Implementation protected void onStop() { }
+    }
+
+    @Implements(androidx.fragment.app.FragmentActivity.class)
+    public static class ShadowFragmentPause extends org.robolectric.shadows.ShadowActivity {
+        @Implementation protected void onPause() { }
+        @Implementation protected void onResume() { }
     }
 
     public static final class TestGame extends Game {
@@ -75,7 +82,8 @@ public final class GameTransportReconnectTest {
                 .putExtra(Game.EXTRA_PC_UUID, "paired-pc")
                 .putExtra(Game.EXTRA_SERVER_CERT, new byte[] {1, 2, 3});
         game = Robolectric.buildActivity(TestGame.class, intent).get();
-        ReflectionHelpers.setField(game, "streamActivityStarted", true);
+        game.onStart();
+        game.onResume();
         ReflectionHelpers.setField(game, "prefConfig", new PreferenceConfiguration());
         ReflectionHelpers.setField(game, "timerHandler", new Handler(Looper.getMainLooper()));
         ReflectionHelpers.setField(game, "controllerHandler", mock(ControllerHandler.class));
@@ -297,6 +305,156 @@ public final class GameTransportReconnectTest {
         assertEquals(0, game.recreationCount);
     }
 
+    @Test public void sleepStopsBeforeOnStopAndRejectsLateSurfaceAndTransportCallbacks() {
+        game.interactive = false;
+        game.onPause();
+        assertFalse(game.connected);
+        assertTrue(game.isFinishing());
+        verify(presenter).onConnectionStopping();
+        verify(game.conn, timeout(5000)).stop(any());
+        game.onStreamSurfaceAvailable();
+        game.connectionTerminated(-1);
+        game.onStop();
+        verify(game.conn, never()).start(any(), any(), any());
+        verify(presenter, times(1)).onConnectionStopping();
+        verify(presenter, never()).captureReconnectViewState(any());
+        assertFalse((Boolean) ReflectionHelpers.getField(game, "quitOnStop"));
+    }
+
+    @Test public void pauseWhileInteractiveAndStaleScreenOffDoNotStopPlayback() {
+        game.onPause();
+        screenEvent(Intent.ACTION_SCREEN_OFF);
+        game.onResume();
+        assertTrue(game.connected);
+        assertFalse(game.isFinishing());
+        verify(presenter, never()).onConnectionStopping();
+    }
+
+    @Test public void screenOffAfterInteractivePauseStopsBeforeActivityStop() {
+        game.onPause();
+        assertTrue(game.connected);
+        game.interactive = false;
+        screenEvent(Intent.ACTION_SCREEN_OFF);
+        assertFalse(game.connected);
+        assertTrue(game.isFinishing());
+        verify(presenter).onConnectionStopping();
+    }
+
+    @Test public void quickSleepAndResumeWithoutStopContinuesRecoveryOnlyOnce() {
+        startRecovery();
+        game.interactive = false;
+        game.onPause();
+        game.nativeStopCompleted.run();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(20));
+        assertNull(surfaceReleased);
+        game.interactive = true;
+        screenEvent(Intent.ACTION_SCREEN_ON);
+        assertNull(surfaceReleased);
+        game.onResume();
+        screenEvent(Intent.ACTION_SCREEN_ON);
+        verify(container, times(1)).onDestroy(any(Runnable.class));
+        surfaceReleased.run();
+        assertEquals(1, game.recreationCount);
+        assertEquals(1, game.getIntent().getIntExtra(TransportReconnectPolicy.EXTRA_ATTEMPT, 0));
+    }
+
+    @Test public void returnOfNetworkCannotRestartWhileHeadsetIsAsleep() {
+        networkLost();
+        game.nativeStopCompleted.run();
+        game.interactive = false;
+        game.onPause();
+        networkAvailable();
+        assertNull(surfaceReleased);
+        // The headset becomes interactive again just before Android delivers the old stop.
+        game.interactive = true;
+        game.onStop();
+        assertFalse(game.isFinishing());
+        game.onStart();
+        assertNotNull(surfaceReleased);
+        surfaceReleased.run();
+        assertEquals(1, game.recreationCount);
+    }
+
+    @Test public void releaseDuringSleepWaitsForInteractiveWakeWithoutReleasingTwice() {
+        startRecovery();
+        game.nativeStopCompleted.run();
+        shadowOf(Looper.getMainLooper()).idleFor(Duration.ofSeconds(1));
+        game.interactive = false;
+        game.onPause();
+        surfaceReleased.run();
+        game.onStop();
+        game.onStart();
+        game.onResume();
+        assertEquals(0, game.recreationCount);
+        game.interactive = true;
+        screenEvent(Intent.ACTION_SCREEN_ON);
+        assertEquals(1, game.recreationCount);
+        verify(container, times(1)).onDestroy(any(Runnable.class));
+    }
+
+    @Test public void lateSessionAndFailureCallbacksDoNotReactivateInterruptedAttempt() {
+        game.getIntent().putExtra(TransportReconnectPolicy.EXTRA_ATTEMPT, 1);
+        game.getIntent().putExtra(Game.EXTRA_APP_ID, 7);
+        game.interactive = false;
+        game.onPause();
+        assertFalse(game.connected);
+        game.hostSessionEstablished("exact-token", true, true);
+        game.hostSessionUnavailable(true);
+        game.connectionStarted();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(game.isFinishing());
+        assertFalse(game.connected);
+        verify(presenter, never()).setHostControlExtensionsSupported(anyBoolean());
+        assertNull(game.nativeStopCompleted);
+        game.interactive = true;
+        game.onResume();
+        game.nativeStopCompleted.run();
+        surfaceReleased.run();
+        assertEquals(1, game.recreationCount);
+        assertEquals(2, game.getIntent().getIntExtra(TransportReconnectPolicy.EXTRA_ATTEMPT, 0));
+    }
+
+    @Test public void expiredAutomaticResumeStopsAndReturnsToLibraryWithoutFreshLaunch() {
+        game.connected = false;
+        ReflectionHelpers.setField(game, "connecting", true);
+        game.getIntent().putExtra(TransportReconnectPolicy.EXTRA_ATTEMPT, 1);
+        game.hostSessionUnavailable(true);
+        game.hostSessionUnavailable(false);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(game.isFinishing());
+        assertFalse(game.isConnectionUiActive());
+        assertEquals(0, game.recreationCount);
+        assertFalse((Boolean) ReflectionHelpers.getField(game, "quitOnStop"));
+        verify(presenter).onConnectionStopping();
+        Intent next = shadowOf(game).getNextStartedActivity();
+        assertEquals(AppView.class.getName(), next.getComponent().getClassName());
+        assertEquals("paired-pc", next.getStringExtra(AppView.UUID_EXTRA));
+        assertNull(shadowOf(game).getNextStartedActivity());
+        assertEquals(game.getString(R.string.xr_session_ended),
+                org.robolectric.shadows.ShadowToast.getTextOfLatestToast());
+    }
+
+    @Test public void changedSessionOnManualResumeShowsSpecificErrorWithoutRetry() {
+        game.connected = false;
+        ReflectionHelpers.setField(game, "connecting", true);
+        game.hostSessionUnavailable(false);
+        shadowOf(Looper.getMainLooper()).idle();
+        assertFalse(game.isFinishing());
+        android.app.AlertDialog dialog = (android.app.AlertDialog)
+                org.robolectric.shadows.ShadowAlertDialog.getLatestAlertDialog();
+        assertEquals(game.getString(R.string.xr_session_replaced),
+                shadowOf(dialog).getMessage().toString());
+        dialog.getButton(android.app.AlertDialog.BUTTON_POSITIVE).performClick();
+        shadowOf(Looper.getMainLooper()).idle();
+        assertTrue(game.isFinishing());
+        assertEquals(0, game.recreationCount);
+    }
+
+    private void screenEvent(String action) {
+        game.sendBroadcast(new Intent(action));
+        shadowOf(Looper.getMainLooper()).idle();
+    }
+
     @Test public void sleepDuringBackoffHoldsRecoveryUntilHeadsetReturns() {
         startRecovery();
         game.nativeStopCompleted.run();
@@ -344,6 +502,7 @@ public final class GameTransportReconnectTest {
         game.interactive = false;
         game.onStop();
         assertFalse(game.isFinishing());
+        game.interactive = true;
         game.onStart();
         shadowOf(Looper.getMainLooper()).idle();
 

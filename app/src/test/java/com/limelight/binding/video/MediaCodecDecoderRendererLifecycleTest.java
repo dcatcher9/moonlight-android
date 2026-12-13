@@ -122,6 +122,101 @@ public final class MediaCodecDecoderRendererLifecycleTest {
     }
 
     @Test
+    public void burstReplacesOnlyTheWaitingPictureAndPreservesItsReleaseSlot() {
+        HostTimestampFramePacer pacer = beginBurst();
+        LinkedBlockingQueue<MediaCodecDecoderRenderer.DecodedOutputBuffer> pending =
+                ReflectionHelpers.getField(renderer, "outputBufferQueue");
+        assertEquals(1, pending.size());
+        long slot = pending.element().releaseTimeNs;
+        assertEquals(111_000_000L + (1_000_000_000L / 90 * 4 / 5), slot);
+        for (int i = 3; i <= 5; i++) {
+            long arrival = (109 + 2L * i) * 1_000_000L;
+            renderer.queueEvenPacedOutput(i, i * 1000L,
+                    pacer.releaseTimeNs(i * 11L, arrival), arrival);
+            assertEquals(1, pending.size());
+            assertEquals(i, pending.element().index);
+            assertEquals(slot, pending.element().releaseTimeNs);
+            verify(codec).releaseOutputBuffer(i - 1, false);
+            verify(codec, never()).releaseOutputBuffer(i - 1, true);
+        }
+        // No more arrivals: the last usable picture must still be shown, not discarded.
+        releaseDue();
+        assertTrue(pending.isEmpty());
+        verify(codec).releaseOutputBuffer(5, true);
+        verify(codec, never()).releaseOutputBuffer(5, false);
+        assertEquals(3, (int) ReflectionHelpers.getField(renderer, "evenPacingBurstReplaced"));
+    }
+
+    @Test
+    public void transitionDuringBurstRechecksTheGateAndDoesNotReplaceWithRejectedOutput() {
+        HostTimestampFramePacer pacer = beginBurst();
+        DecoderModeTransitionGate gate = ReflectionHelpers.getField(renderer, "modeTransitionFrameGate");
+        gate.begin(2);
+        renderer.queueEvenPacedOutput(3, 3000, pacer.releaseTimeNs(33, 115_000_000L), 115_000_000L);
+        verify(codec).releaseOutputBuffer(3, false);
+        verify(codec, never()).releaseOutputBuffer(2, false);
+        releaseDue();
+        verify(codec).releaseOutputBuffer(2, false);
+        verify(codec, never()).releaseOutputBuffer(2, true);
+        assertEquals(0, (int) ReflectionHelpers.getField(renderer, "evenPacingBurstReplaced"));
+    }
+
+    @Test
+    public void catchUpDoesNotReplaceTheFirstOutputOpeningATransition() {
+        HostTimestampFramePacer pacer = beginBurst();
+        releaseDue();
+        DecoderModeTransitionGate gate = ReflectionHelpers.getField(renderer, "modeTransitionFrameGate");
+        gate.begin(2);
+        assertTrue(gate.markTargetSurfaceReady());
+        assertEquals(DecoderModeTransitionGate.InputDecision.NEED_IDR, gate.evaluateInput(3, false));
+        assertTrue(gate.prepareIdrOutput(4, true, 4000));
+        assertTrue(gate.markIdrAccepted(4, true, 4000));
+        renderer.queueEvenPacedOutput(4, 4000, pacer.releaseTimeNs(44, 116_000_000L), 116_000_000L);
+        renderer.queueEvenPacedOutput(5, 5000, pacer.releaseTimeNs(55, 118_000_000L), 118_000_000L);
+        assertTrue(pacer.catchingUp());
+        LinkedBlockingQueue<MediaCodecDecoderRenderer.DecodedOutputBuffer> pending =
+                ReflectionHelpers.getField(renderer, "outputBufferQueue");
+        assertEquals(2, pending.size());
+        assertEquals(4, pending.element().index);
+        assertFalse(pending.element().catchUpFrame);
+        verify(codec, never()).releaseOutputBuffer(4, false);
+        assertEquals(DecoderModeTransitionGate.OutputDecision.ACCEPT_AND_OPEN,
+                gate.evaluateOutput(4000));
+    }
+
+    @Test
+    public void olderDecoderPtsAndLiveRateChangeCannotSupersedeTheCurrentSlot() {
+        HostTimestampFramePacer pacer = beginBurst();
+        LinkedBlockingQueue<MediaCodecDecoderRenderer.DecodedOutputBuffer> pending =
+                ReflectionHelpers.getField(renderer, "outputBufferQueue");
+        renderer.queueEvenPacedOutput(3, 1999, pacer.releaseTimeNs(33, 115_000_000L), 115_000_000L);
+        assertEquals(2, pending.size());
+        assertEquals(2, pending.element().index);
+        MediaCodecDecoderRenderer.resetFrameTiming(30, pending, 140_000_000L);
+        for (MediaCodecDecoderRenderer.DecodedOutputBuffer output : pending) {
+            assertFalse(output.catchUpFrame);
+        }
+    }
+
+    private HostTimestampFramePacer beginBurst() {
+        ReflectionHelpers.setField(renderer, "videoDecoder", codec);
+        HostTimestampFramePacer pacer = MediaCodecDecoderRenderer.resetFrameTiming(90, null, 0);
+        ReflectionHelpers.setField(renderer, "frameTimingPacer", pacer);
+        pacer.releaseTimeNs(0, 0);
+        renderer.queueEvenPacedOutput(1, 1000, pacer.releaseTimeNs(11, 111_000_000L), 111_000_000L);
+        releaseDue();
+        verify(codec).releaseOutputBuffer(1, true);
+        renderer.queueEvenPacedOutput(2, 2000, pacer.releaseTimeNs(22, 113_000_000L), 113_000_000L);
+        assertTrue(pacer.catchingUp());
+        return pacer;
+    }
+
+    private void releaseDue() {
+        ReflectionHelpers.callInstanceMethod(renderer, "releaseDueEvenPacedOutputs",
+                ReflectionHelpers.ClassParameter.from(long.class, 1000L));
+    }
+
+    @Test
     public void inputDequeueWaitEndsWhenARecoveryIsPending() {
         ReflectionHelpers.setField(renderer, "videoDecoder", codec);
         // A codec whose input buffers are all held behind quiesced output threads.

@@ -75,7 +75,7 @@ public final class GameHostSessionQuitTest {
                         HostSessionLaunchRequest.resume(7, "app-7", true, "exact-token"))
                 .putExtra(Game.EXTRA_PC_UUID, "paired-pc");
         game = Robolectric.buildActivity(TestGame.class, intent).get();
-        ReflectionHelpers.setField(game, "streamActivityStarted", true);
+        game.onStart();
         ReflectionHelpers.setField(game, "prefConfig", new PreferenceConfiguration());
         ReflectionHelpers.setField(game, "timerHandler", new Handler(Looper.getMainLooper()));
         ReflectionHelpers.setField(game, "controllerHandler", mock(ControllerHandler.class));

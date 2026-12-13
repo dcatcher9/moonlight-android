@@ -181,6 +181,59 @@ public class Stereo3DRendererHostSourceReuseTest {
         assertFalse(HostSourceRepeatTracker.hasSettled(100L, 99L));
     }
 
+    private long resumeMotionAfterStaticRepeat() {
+        long repeatNs = 1_000_000_000L;
+        ReflectionHelpers.setField(source(), "sourceIdentityLatchedAtNs", repeatNs);
+        assertTrue(consume());
+        ReflectionHelpers.setField(source(), "latchedFrameSequence", 12L);
+        candidate.frameNumber++;
+        candidate.sourceId++;
+        assertFalse(consume());
+        return repeatNs;
+    }
+
+    private boolean shouldGoFlat(long nowNs) {
+        return (boolean) invoke("shouldPresentCurrentFlatForStaleDepth", boolean.class, nowNs);
+    }
+
+    @Test
+    public void changedSourceAfterStaticRetentionGetsOneBoundedPresentationWindow() {
+        long proof = resumeMotionAfterStaticRepeat();
+        assertFalse(shouldGoFlat(proof + 16_666_667L));
+        ReflectionHelpers.setField(source(), "latchedFrameSequence", 13L);
+        candidate.frameNumber++;
+        candidate.sourceId++;
+        assertFalse(shouldGoFlat(proof + StaleDepthWatchdog.MAX_PRESENTATION_AGE_NS));
+        assertTrue(shouldGoFlat(proof + StaleDepthWatchdog.MAX_PRESENTATION_AGE_NS + 1L));
+        assertEquals(1_000L, originalColor.getCapturedAtNs());
+        assertEquals(500L, (long) ReflectionHelpers.getField(renderer, "lastModelInferenceCapturedAtNs"));
+    }
+
+    @Test
+    public void unknownDeliveryPermanentlyEndsThePreviousProofWindow() {
+        long proof = resumeMotionAfterStaticRepeat();
+        candidate.sourceId = 0;
+        assertTrue(shouldGoFlat(proof + 1L));
+        candidate.sourceId = 8;
+        assertTrue(shouldGoFlat(proof + 2L));
+    }
+
+    @Test
+    public void cropOrDecoderResetCannotInheritTheRepeatDeadline() {
+        long proof = resumeMotionAfterStaticRepeat();
+        float[] transform = ReflectionHelpers.getField(source(), "videoTextureTransform");
+        transform[0] = -1f;
+        assertTrue(shouldGoFlat(proof + 1L));
+        transform[0] = 1f;
+        candidate.sourceId = 7;
+        assertTrue(consume());
+        ReflectionHelpers.setField(source(), "latchedFrameSequence", 13L);
+        candidate.frameNumber++;
+        candidate.sourceId++;
+        tracker.reset();
+        assertTrue(shouldGoFlat(proof + 2L));
+    }
+
     /** The renderer's decoder frame source, which holds the latched frame. */
     private Object source() {
         return ReflectionHelpers.getField(renderer, "frameSource");

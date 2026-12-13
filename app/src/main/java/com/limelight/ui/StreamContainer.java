@@ -173,6 +173,10 @@ public class StreamContainer extends FrameLayout {
         return mDecodedSourceIdentityTracker;
     }
 
+    public boolean isClientSbsDecoderSurface(Surface target) {
+        return target != null && target == mClientSbsSurface;
+    }
+
     /** Drain one coherent Client-SBS performance window for the XR stats panel. */
     public ClientSbsPerformanceSnapshot sampleClientSbsPerformance() {
         return mClientSbsStatsVisible

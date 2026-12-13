@@ -52,4 +52,7 @@ public interface NvConnectionListener {
      */
     void hostSessionEstablished(String hostSessionId, boolean resumed,
                                 boolean hostSessionIdSupported);
+
+    /** Fresh serverinfo no longer matches the requested session. No host mutation was made. */
+    void hostSessionUnavailable(boolean ended);
 }

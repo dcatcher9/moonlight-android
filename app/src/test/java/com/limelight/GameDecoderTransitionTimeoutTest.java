@@ -49,6 +49,12 @@ public final class GameDecoderTransitionTimeoutTest {
         verify(decoder, never()).prepareForStop();
     }
 
+    @Test public void confirmedRateReachesBothNativeQueueAndCodec() {
+        game.updateDecoderStreamGeometry(3840, 1080, 90);
+        verify(game.conn).updateVideoDecoderFrameRate(90);
+        verify(decoder).updateStreamGeometry(3840, 1080, 90);
+    }
+
     @Test public void staleTimeoutKeepsTheStream() {
         XrStreamPresenter presenter = mock(XrStreamPresenter.class);
         when(presenter.onDecoderPresentationModeTransitionTimedOut(anyInt())).thenReturn(false);

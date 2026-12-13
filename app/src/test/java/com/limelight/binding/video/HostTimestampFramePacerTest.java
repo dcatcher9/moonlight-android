@@ -1,6 +1,7 @@
 package com.limelight.binding.video;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -74,6 +75,81 @@ public class HostTimestampFramePacerTest {
         }
         assertTrue(pacer.delayNs() < lengthenedNs);
         assertTrue(pacer.delayNs() >= lengthenedNs - 3L * HostTimestampFramePacer.DECAY_STEP_NS);
+    }
+
+    @Test
+    public void burstCountsAsLateWithoutInflatingTheNextFourSecondsOfPlayback() {
+        HostTimestampFramePacer pacer = new HostTimestampFramePacer(FRAME_NS);
+        for (int i = 0; i < 100; ++i) {
+            pacer.releaseTimeNs(hostMs(i), earliestReadyNs(i));
+        }
+        // Two prior ordinary late frames leave the learner one sample away from raising delay.
+        for (int i = 100; i <= 101; ++i) {
+            pacer.releaseTimeNs(hostMs(i), earliestReadyNs(i) + 5 * MS);
+        }
+        long before = pacer.delayNs();
+        pacer.takeReport();
+        // 11 intact outputs arrive over 20 ms, instead of their usual 111 ms.
+        for (int i = 0; i < 11; ++i) {
+            long ready = earliestReadyNs(102) + (100 + i * 2) * MS;
+            assertEquals(ready, pacer.releaseTimeNs(hostMs(102 + i), ready));
+            assertEquals(i != 0, pacer.catchingUp());
+            assertEquals(before, pacer.delayNs());
+        }
+        String report = pacer.takeReport();
+        assertTrue(report, report.contains("later_than_delay=11"));
+        assertTrue(report, report.contains("catch_up_frames=10"));
+        assertTrue(report, report.contains("/100.0 "));
+        for (int i = 113; i < 600; ++i) {
+            long ready = earliestReadyNs(i);
+            assertTrue(pacer.releaseTimeNs(hostMs(i), ready) <= ready + before);
+            assertFalse(pacer.catchingUp());
+        }
+    }
+
+    @Test
+    public void constantLargeDelayStepStillAdaptsAndNormalHostGapDoesNotTrigger() {
+        HostTimestampFramePacer pacer = new HostTimestampFramePacer(FRAME_NS);
+        pacer.releaseTimeNs(0, CLOCK_OFFSET_NS);
+        pacer.releaseTimeNs(110, CLOCK_OFFSET_NS + 110 * MS);
+        pacer.releaseTimeNs(121, CLOCK_OFFSET_NS + 112 * MS);
+        assertFalse(pacer.catchingUp());
+        for (int i = 1; i <= 3; ++i) {
+            long host = 121 + i * 11;
+            pacer.releaseTimeNs(host, CLOCK_OFFSET_NS + (host + 90) * MS);
+            assertFalse(pacer.catchingUp());
+        }
+        assertEquals(2 * FRAME_NS, pacer.delayNs());
+    }
+
+    @Test
+    public void catchUpEndsOnMissingRepeatedOrReorderedTimestampsAndClockReset() {
+        for (int host : new int[] {-1, 22, 20, 1200}) {
+            HostTimestampFramePacer pacer = new HostTimestampFramePacer(FRAME_NS);
+            pacer.releaseTimeNs(0, CLOCK_OFFSET_NS);
+            pacer.releaseTimeNs(11, CLOCK_OFFSET_NS + 111 * MS);
+            pacer.releaseTimeNs(22, CLOCK_OFFSET_NS + 114 * MS);
+            assertTrue(pacer.catchingUp());
+            if (host < 0) {
+                pacer.untimedFrame(CLOCK_OFFSET_NS + 116 * MS);
+            } else {
+                pacer.releaseTimeNs(host, CLOCK_OFFSET_NS + 116 * MS);
+            }
+            assertFalse(pacer.catchingUp());
+        }
+    }
+
+    @Test
+    public void aShortBurstCannotHideSustainedOverload() {
+        HostTimestampFramePacer pacer = new HostTimestampFramePacer(FRAME_NS);
+        pacer.releaseTimeNs(0, CLOCK_OFFSET_NS);
+        pacer.releaseTimeNs(11, CLOCK_OFFSET_NS + 111 * MS);
+        for (int i = 0; i < 20; i++) {
+            pacer.releaseTimeNs(22 + i * 11, CLOCK_OFFSET_NS + (114 + i * 11) * MS);
+            if (i == 0) assertTrue(pacer.catchingUp());
+        }
+        assertFalse(pacer.catchingUp());
+        assertEquals(2 * FRAME_NS, pacer.delayNs());
     }
 
     @Test

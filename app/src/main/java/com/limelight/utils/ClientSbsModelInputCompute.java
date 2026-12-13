@@ -35,25 +35,38 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
         if (!supportsCurrentContext(width, height)) {
             return null;
         }
-        ClientSbsModelInputCompute rooks = createProgram(width, height, hdr, true);
-        return rooks != null ? rooks : createProgram(width, height, hdr, false);
+        ClientSbsModelInputCompute rooks = createProgram(width, height, hdr, true, width);
+        return rooks != null ? rooks : createProgram(width, height, hdr, false, width);
     }
 
     static ClientSbsModelInputCompute createExactForCurrentContext(int width, int height, boolean hdr) {
-        return supportsCurrentContext(width, height) ? createProgram(width, height, hdr, false) : null;
+        return supportsCurrentContext(width, height) ? createProgram(width, height, hdr, false, width) : null;
     }
 
-    private static ClientSbsModelInputCompute createProgram(int width, int height, boolean hdr, boolean rooks) {
+    static ClientSbsModelInputCompute createPortraitForCurrentContext(
+            int width, int height, int contentWidth, boolean hdr) {
+        return supportsCurrentContext(width, height)
+                ? createProgram(width, height, hdr, false, contentWidth) : null;
+    }
+
+    private static ClientSbsModelInputCompute createProgram(int width, int height, boolean hdr,
+                                                            boolean rooks, int contentWidth) {
         int groupWidth = hdr ? 16 : 8;
         int groupHeight = hdr ? 4 : 8;
-        String shader = rooks
-                ? ClientSbsShaders.createRooksModelInputCompute(width, height, groupWidth, groupHeight, hdr)
-                : ClientSbsShaders.createModelInputCompute(width, height, groupWidth, groupHeight, hdr);
+        String shader;
+        if (contentWidth < width) {
+            shader = ClientSbsShaders.createPortraitModelInputCompute(
+                    width, height, contentWidth, groupWidth, groupHeight, hdr);
+        } else {
+            shader = rooks
+                    ? ClientSbsShaders.createRooksModelInputCompute(width, height, groupWidth, groupHeight, hdr)
+                    : ClientSbsShaders.createModelInputCompute(width, height, groupWidth, groupHeight, hdr);
+        }
         int program = ClientSbsGlPrograms.createComputeProgram(
                 (hdr ? "HDR" : "SDR") + (rooks ? " 4-Rooks" : " exact") + " model input downsample",
                 shader);
         return program == 0 ? null
-                : new ClientSbsModelInputCompute(program, width, height, groupWidth, groupHeight);
+                : new ClientSbsModelInputCompute(program, contentWidth, height, groupWidth, groupHeight);
     }
 
     private ClientSbsModelInputCompute(int program, int width, int height, int groupWidth,
@@ -77,6 +90,17 @@ final class ClientSbsModelInputCompute implements AutoCloseable {
         // have too little weight to survive RGBA8 quantization. Limit the pitch to 1.875.
         return width >= 2 * modelWidth && width <= 15 * modelWidth / 2
                 && height >= 2 * modelHeight && height <= 15 * modelHeight / 2;
+    }
+
+    /** Folding after area integration is exact only if both reflection axes are grid lines. */
+    static boolean supportsPortrait(int width, int height, int modelWidth, int modelHeight,
+                                    int contentWidth) {
+        return modelWidth == 672 && modelHeight == 384 && width > 0 && width < height
+                && height >= modelHeight
+                && height <= (ClientSbsShaders.MODEL_INPUT_MAX_AREA_SOURCE_CELLS - 1) * modelHeight
+                && contentWidth > 0 && contentWidth < modelWidth
+                && (modelWidth - contentWidth) % 2 == 0
+                && (long) width * modelHeight == (long) contentWidth * height;
     }
 
     boolean draw(int externalTexture, int target, float[] textureTransform,

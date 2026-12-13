@@ -24,7 +24,8 @@ public final class StreamPerformanceSnapshot {
     private final float decoderQueueP95Ms;
     private final float decoderQueueMaxMs;
     private final int decoderQueueMaxDepth;
-    private final float networkLossPercent;
+    private final float transportGapPercent;
+    private final long decoderDroppedFrames;
     private final float bandwidthMbps;
     private final int estimatedRttMs;
     private final float hostProcessingAverageMs;
@@ -51,7 +52,8 @@ public final class StreamPerformanceSnapshot {
                                      float decoderQueueP95Ms,
                                      float decoderQueueMaxMs,
                                      int decoderQueueMaxDepth,
-                                     float networkLossPercent,
+                                     float transportGapPercent,
+                                     long decoderDroppedFrames,
                                      float bandwidthMbps,
                                      int estimatedRttMs,
                                      float hostProcessingAverageMs,
@@ -77,7 +79,8 @@ public final class StreamPerformanceSnapshot {
         this.decoderQueueP95Ms = decoderQueueP95Ms;
         this.decoderQueueMaxMs = decoderQueueMaxMs;
         this.decoderQueueMaxDepth = decoderQueueMaxDepth;
-        this.networkLossPercent = networkLossPercent;
+        this.transportGapPercent = transportGapPercent;
+        this.decoderDroppedFrames = decoderDroppedFrames;
         this.bandwidthMbps = bandwidthMbps;
         this.estimatedRttMs = estimatedRttMs;
         this.hostProcessingAverageMs = hostProcessingAverageMs;
@@ -103,12 +106,12 @@ public final class StreamPerformanceSnapshot {
         return sourceHeight;
     }
 
-    /** Sender frame-sequence rate, including frame numbers inferred to have been lost. */
+    /** Frame-sequence rate, including gaps and possible sender skips. */
     public float getStreamSequenceFps() {
         return streamSequenceFps;
     }
 
-    /** Complete video frames delivered to the decoder input path. */
+    /** Complete post-FEC video frames before local decoder admission. */
     public float getReceivedFps() {
         return receivedFps;
     }
@@ -157,8 +160,13 @@ public final class StreamPerformanceSnapshot {
         return Float.isFinite(decodeAverageMs) && Float.isFinite(decodeMaxMs);
     }
 
-    public float getNetworkLossPercent() {
-        return networkLossPercent;
+    /** Frame-number gaps before the decoder, including sender skips. Not packet loss. */
+    public float getTransportGapPercent() {
+        return transportGapPercent;
+    }
+
+    public long getDecoderDroppedFrames() {
+        return decoderDroppedFrames;
     }
 
     /** App RX+TX throughput. NaN until two valid traffic samples have been observed. */

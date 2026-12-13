@@ -212,6 +212,15 @@ public class NvConnection {
         }
     }
 
+    /** An old Activity's delayed video-mode completion cannot retune its successor's queue. */
+    public void updateVideoDecoderFrameRate(int effectiveFps) {
+        synchronized (bridgeOwnershipLock) {
+            if (nativeBridgeOwner == this && !stopRequested && effectiveFps > 0) {
+                MoonBridge.setVideoDecoderFrameRate(effectiveFps);
+            }
+        }
+    }
+
     private void clearNativeBridgeOwner() {
         synchronized (bridgeOwnershipLock) {
             if (nativeBridgeOwner == this) {
@@ -424,16 +433,23 @@ public class NvConnection {
         return startApp(h, details, context.streamConfig.getApp());
     }
 
+    /** A definitive serverinfo result, distinct from a failed HTTP request or transport loss. */
+    static final class SessionUnavailableException extends IOException {
+        final HostSessionLaunchRequest.Action reason;
+
+        SessionUnavailableException(HostSessionLaunchRequest.Action reason) {
+            super(reason.name());
+            this.reason = reason;
+        }
+    }
+
     /** Applies only the mutation authorized by the original, immutable user decision. */
     boolean startApp(NvHTTP h, ComputerDetails details, NvApp app)
             throws IOException, XmlPullParserException {
         HostSessionLaunchRequest.Action action = launchRequest.plan(details, app);
         if (action == HostSessionLaunchRequest.Action.SESSION_CHANGED
                 || action == HostSessionLaunchRequest.Action.SESSION_ENDED) {
-            context.connListener.displayMessage(action == HostSessionLaunchRequest.Action.SESSION_ENDED
-                    ? "The session has ended. Return to the library to start a new session."
-                    : "The running session has changed. Refresh the host and confirm again.");
-            return false;
+            throw new SessionUnavailableException(action);
         }
         try {
             if (action == HostSessionLaunchRequest.Action.RESUME) {
@@ -567,6 +583,12 @@ public class NvConnection {
                     } else {
                         context.connListener.stageComplete(appName);
                     }
+                } catch (SessionUnavailableException e) {
+                    if (!stopRequested) {
+                        context.connListener.hostSessionUnavailable(
+                                e.reason == HostSessionLaunchRequest.Action.SESSION_ENDED);
+                    }
+                    return;
                 } catch (HostHttpResponseException e) {
                     if (stopRequested) return;
                     e.printStackTrace();

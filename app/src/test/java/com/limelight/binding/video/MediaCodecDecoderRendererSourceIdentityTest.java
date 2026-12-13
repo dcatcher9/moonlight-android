@@ -84,6 +84,33 @@ public final class MediaCodecDecoderRendererSourceIdentityTest {
     }
 
     @Test
+    public void zeroTimeUsesPtsOnlyWhileTheDecoderTargetsClientSbs() {
+        try (Fixture fixture = new Fixture()) {
+            Surface offscreen = mock(Surface.class);
+            fixture.renderer.setClientSbsOutputMatcher(target -> target == offscreen);
+            fixture.renderer.setRenderTarget(offscreen);
+            fixture.tracker.recordInput(101, 7, 19);
+            fixture.prepareOutput(101, true, 0);
+            fixture.commitOutput();
+            verify(fixture.codec).releaseOutputBuffer(1, true);
+            assertEquals(19, fixture.read(101000).sourceId);
+
+            fixture.tracker.recordInput(102, 8, 20);
+            fixture.prepareOutput(102, true, 305000);
+            fixture.commitOutput();
+            verify(fixture.codec).releaseOutputBuffer(1, 305000L);
+            assertEquals(20, fixture.read(305000).sourceId);
+
+            fixture.renderer.setRenderTarget(mock(Surface.class));
+            fixture.tracker.recordInput(103, 9, 21);
+            fixture.prepareOutput(103, true, 0);
+            fixture.commitOutput();
+            verify(fixture.codec).releaseOutputBuffer(1, 0L);
+            assertEquals(0, fixture.read(103000).sourceId);
+        }
+    }
+
+    @Test
     public void zeroTimestampAndOverflowKeepPacingButPublishNoIdentity() {
         assertEquals(101000L,
                 MediaCodecDecoderRenderer.sourceIdentitySurfaceTimestampNs(101, false, 0));

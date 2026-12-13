@@ -1025,6 +1025,17 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             return false;
         }
         long capturedAtNs = presented.getCapturedAtNs();
+        if (hostSourceRepeat.lastProvenRepeatSequence > presented.getFrameSequence()) {
+            DecodedSourceIdentityTracker tracker = frameSource.decodedSourceIdentityTracker;
+            if (matchedOutputPresented && tracker != null && gpuNearReuseClassifier != null
+                    && !gpuNearReuseResetPending) {
+                capturedAtNs = hostSourceRepeat.presentationReferenceNs(capturedAtNs, nowNs,
+                        tracker.getEpoch(), frameSource.videoTextureTransform,
+                        frameSource.latchedSourceIdentity);
+            } else {
+                hostSourceRepeat.clearRepeatProof();
+            }
+        }
         long ageNs = nowNs >= capturedAtNs ? nowNs - capturedAtNs : 0L;
         if (StaleDepthWatchdog.shouldPresentCurrentFlat(
                 presented.getFrameSequence(), frameSource.latchedFrameSequence, ageNs)) {
@@ -1172,7 +1183,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         Trace.beginSection("ClientSbs.sourceRepeat");
         try {
             hostSourceRepeat.acceptRepeat(
-                    frameSource.latchedSourceIdentity, frameSource.latchedFrameSequence);
+                    frameSource.latchedSourceIdentity, frameSource.latchedFrameSequence,
+                    frameSource.sourceIdentityLatchedAtNs);
             lastCapturedFrameSequence = frameSource.latchedFrameSequence;
             cancelStaleDepthWatchdog();
             perf.recordCounter(perf.perfHostSourceRepeats);
@@ -1356,8 +1368,8 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 ShaderUtils.VERTEX_SHADER,
                 ClientSbsShaders.createModelInputFragment(
                         pipelineContract.usesDirectFullFrameResize()));
-        modelInputComputeCapable = pipelineContract.usesDirectFullFrameResize()
-                && ClientSbsModelInputCompute.supportsCurrentContext(modelInputWidth, modelInputHeight);
+        modelInputComputeCapable =
+                ClientSbsModelInputCompute.supportsCurrentContext(modelInputWidth, modelInputHeight);
         prepareModelInputComputeIfNeeded();
         modelInputPackProgram = createComputeProgram("model-input pack",
                 ClientSbsShaders.createModelInputPackCompute(
@@ -2044,9 +2056,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private void drawModelInput(int texture, int framebuffer) {
         boolean hdr = hdrInput;
         ClientSbsModelInputCompute compute = hdr ? modelInputHdrCompute : modelInputSdrCompute;
-        if (compute != null
-                && ClientSbsModelInputCompute.supportsSource(
-                        sourceWidth, sourceHeight, modelInputWidth, modelInputHeight)) {
+        if (compute != null && supportsModelInputCompute()) {
             GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
             if (compute.draw(frameSource.videoTextureId, texture, frameSource.videoTextureTransform,
                     sourceWidth, sourceHeight)) {
@@ -2543,7 +2553,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             ClientSbsFrameSlots.Lease oldColorLease = activeColorFrameLease;
             activeColorFrameLease = result.colorFrameLease;
             colorFrameSlots.release(oldColorLease, ClientSbsFrameSlots.State.ACTIVE);
-            hostSourceRepeat.lastProvenRepeatSequence = 0L;
+            hostSourceRepeat.clearRepeatProof();
             invalidateDepthDerivedState();
             colorAdopted = true;
 
@@ -2651,7 +2661,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             ClientSbsFrameSlots.Lease oldColorLease = activeColorFrameLease;
             activeColorFrameLease = result.colorFrameLease;
             colorFrameSlots.release(oldColorLease, ClientSbsFrameSlots.State.ACTIVE);
-            hostSourceRepeat.lastProvenRepeatSequence = 0L;
+            hostSourceRepeat.clearRepeatProof();
             colorAdopted = true;
 
             // Freeze the camera, profile, conditioned disparity, and the cached warp. Only this
@@ -2836,13 +2846,27 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
         }
     }
 
+    private boolean supportsModelInputCompute() {
+        return pipelineContract.usesDirectFullFrameResize()
+                ? ClientSbsModelInputCompute.supportsSource(
+                        sourceWidth, sourceHeight, modelInputWidth, modelInputHeight)
+                : ClientSbsModelInputCompute.supportsPortrait(
+                        sourceWidth, sourceHeight, modelInputWidth, modelInputHeight, depthMapWidth);
+    }
+
     private void prepareModelInputComputeIfNeeded() {
         if (!modelInputComputeCapable || modelInputComputePreparationAttempted
-                || !ClientSbsModelInputCompute.supportsSource(
-                        sourceWidth, sourceHeight, modelInputWidth, modelInputHeight)) {
+                || !supportsModelInputCompute()) {
             return;
         }
         modelInputComputePreparationAttempted = true;
+        if (!pipelineContract.usesDirectFullFrameResize()) {
+            modelInputSdrCompute = ClientSbsModelInputCompute.createPortraitForCurrentContext(
+                    modelInputWidth, modelInputHeight, depthMapWidth, false);
+            modelInputHdrCompute = ClientSbsModelInputCompute.createPortraitForCurrentContext(
+                    modelInputWidth, modelInputHeight, depthMapWidth, true);
+            return;
+        }
         modelInputSdrCompute = ClientSbsModelInputCompute.createForCurrentContext(
                 modelInputWidth, modelInputHeight, false);
         modelInputHdrCompute = ClientSbsModelInputCompute.createForCurrentContext(
@@ -2873,6 +2897,16 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             GLES20.glDeleteTextures(1, modelInputTextures, slot);
             modelInputFramebuffers[slot] = modelInputTextures[slot] = 0;
             drainGlErrors();
+            if (modelInputComputeCapable) {
+                // Neither target may be used for image stores if one requires mutable storage.
+                // A previously created immutable sibling remains valid for fragment rendering.
+                modelInputComputeCapable = false;
+                if (modelInputSdrCompute != null) modelInputSdrCompute.close();
+                if (modelInputHdrCompute != null) modelInputHdrCompute.close();
+                modelInputSdrCompute = null;
+                modelInputHdrCompute = null;
+                return initializeModelInputTarget(slot);
+            }
             LimeLog.warning("Client SBS model input target " + slot
                     + " unavailable: GL=0x" + Integer.toHexString(error));
             return false;

@@ -73,7 +73,7 @@ public final class XrAuthoredPresentationTest {
         for (PresentationMode mode : AUTHORED) {
             assertEquals(MoonBridge.SBS_MODE_OFF, wireMode(mode));
             assertTrue(XrPresentationPolicy.isPresentationModeSupported(mode, false));
-            assertFalse(XrPresentationPolicy.usesPackedBitrateCost(mode));
+            assertFalse(XrPresentationPolicy.usesCodecFittedBitrateCost(mode));
             assertFalse(XrPresentationPolicy.hostSbsFormatChangeRequiresResize(mode,
                     3840, 2160, MoonBridge.VIDEO_FORMAT_H265, MoonBridge.VIDEO_FORMAT_H264));
         }

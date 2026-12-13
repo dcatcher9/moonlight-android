@@ -14,7 +14,9 @@ final class XrLiveApplyClassifier {
             PreferenceConfiguration.CLIENT_SBS_DEPTH_MODEL_ZIPDEPTH_BASE_FP16;
 
     /**
-     * Classifies the pending-vs-live quality delta for one mode.
+     * Classifies the pending-vs-live quality delta for one mode. Across modes even equal
+     * logical tuples can change the encoded raster. The presenter checks that boundary
+     * against the negotiated codec, Game capability and current decoder before sending.
      *
      * <p>v1 rules:</p>
      * <ul>

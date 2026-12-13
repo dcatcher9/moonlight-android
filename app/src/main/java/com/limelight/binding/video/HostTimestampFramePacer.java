@@ -29,6 +29,10 @@ final class HostTimestampFramePacer {
     static final int LATE_FRAMES_FOR_ATTACK = 3;
     /** A host-time gap or a clock step beyond this starts the learning again. */
     static final long RESET_GAP_NS = 250L * NS_PER_MS;
+    // A long delivery hole followed by several closely spaced outputs is one disturbance.
+    // The first sample is deferred for learning only. Presentation never waits for proof.
+    private static final long DELIVERY_GAP_NS = 55L * NS_PER_MS;
+    private static final long MAX_CATCH_UP_NS = 150L * NS_PER_MS;
 
     private static final long BIN_NS = NS_PER_MS / 4L;
     private static final int BINS = 240; // 60 ms
@@ -42,6 +46,9 @@ final class HostTimestampFramePacer {
 
     private boolean synced;
     private long lastHostNs;
+    private long lastReadyNs = Long.MIN_VALUE;
+    private long pendingSpikeNs;
+    private long catchUpStartNs = Long.MIN_VALUE;
     private long windowStartNs;
     private long currentMinOffsetNs;
     private long previousMinOffsetNs;
@@ -59,6 +66,7 @@ final class HostTimestampFramePacer {
     private long reportVariationSumNs;
     private int reportResets;
     private int reportUntimedFrames;
+    private int reportCatchUpFrames;
 
     /**
      * @param frameIntervalNs the stream's frame interval; the delay never exceeds two of them
@@ -85,8 +93,7 @@ final class HostTimestampFramePacer {
             // No newer than the frame before it: the same picture sent again, or one the host
             // finished out of turn. Its lateness says nothing about the path, and counting it
             // would lengthen the delay after every still picture. It goes out as it is.
-            reportUntimedFrames++;
-            return readyNs;
+            return untimedFrame(readyNs);
         }
         if (synced) {
             long hostStepNs = hostNs - lastHostNs;
@@ -101,6 +108,9 @@ final class HostTimestampFramePacer {
         }
         if (!synced) {
             synced = true;
+            lastReadyNs = Long.MIN_VALUE;
+            pendingSpikeNs = 0;
+            catchUpStartNs = Long.MIN_VALUE;
             windowStartNs = readyNs;
             currentMinOffsetNs = offsetNs;
             previousMinOffsetNs = offsetNs;
@@ -113,17 +123,11 @@ final class HostTimestampFramePacer {
         } else if (readyNs - windowStartNs >= WINDOW_NS) {
             rollWindow(readyNs);
         }
-        lastHostNs = hostNs;
-
         if (offsetNs < currentMinOffsetNs) {
             currentMinOffsetNs = offsetNs;
         }
         long baseNs = Math.min(currentMinOffsetNs, previousMinOffsetNs);
         long variationNs = offsetNs - baseNs;
-        int bin = (int) Math.min((long) BINS - 1L, variationNs / BIN_NS);
-        currentBins[bin]++;
-        currentFrames++;
-
         reportFrames++;
         reportVariationSumNs += variationNs;
         if (variationNs > reportMaxVariationNs) {
@@ -131,13 +135,66 @@ final class HostTimestampFramePacer {
         }
         if (variationNs > delayNs) {
             reportLateFrames++;
+        }
+
+        // Use the change in ready-minus-host time. A static desktop or a low frame rate can
+        // produce a long interval at both ends, which does not indicate a delivery stall.
+        if (lastReadyNs != Long.MIN_VALUE) {
+            long arrivalStepNs = readyNs - lastReadyNs;
+            long hostStepNs = hostNs - lastHostNs;
+            if (pendingSpikeNs != 0) {
+                if (arrivalStepNs >= 0 && arrivalStepNs <= minSpacingNs
+                        && arrivalStepNs * 4 <= hostStepNs * 3) {
+                    catchUpStartNs = lastReadyNs;
+                } else {
+                    // Sustained delay step: restore the deferred sample to the ordinary learner.
+                    learnVariation(pendingSpikeNs);
+                }
+                pendingSpikeNs = 0;
+            }
+            if (catchingUp() && (readyNs - catchUpStartNs >= MAX_CATCH_UP_NS
+                    || variationNs <= delayNs)) {
+                catchUpStartNs = Long.MIN_VALUE;
+            }
+            if (!catchingUp() && variationNs > maxDelayNs
+                    && arrivalStepNs - hostStepNs >= DELIVERY_GAP_NS) {
+                pendingSpikeNs = variationNs;
+            }
+        }
+        lastHostNs = hostNs;
+        lastReadyNs = readyNs;
+        if (catchingUp()) {
+            reportCatchUpFrames++;
+        } else if (pendingSpikeNs == 0) {
+            learnVariation(variationNs);
+        }
+        return Math.max(readyNs, hostNs + baseNs + delayNs);
+    }
+
+    /** A missing, repeated or out-of-order timestamp cannot establish a newer picture. */
+    long untimedFrame(long readyNs) {
+        reportUntimedFrames++;
+        lastReadyNs = Long.MIN_VALUE;
+        pendingSpikeNs = 0;
+        catchUpStartNs = Long.MIN_VALUE;
+        return readyNs;
+    }
+
+    boolean catchingUp() {
+        return catchUpStartNs != Long.MIN_VALUE;
+    }
+
+    private void learnVariation(long variationNs) {
+        int bin = (int) Math.min((long) BINS - 1L, variationNs / BIN_NS);
+        currentBins[bin]++;
+        currentFrames++;
+        if (variationNs > delayNs) {
             if (++lateFramesInWindow >= LATE_FRAMES_FOR_ATTACK) {
                 // Waiting for the window's end would keep showing these frames late.
                 delayNs = clampDelay(Math.max(delayNs, variationNs + MARGIN_NS));
                 lateFramesInWindow = 0;
             }
         }
-        return Math.max(readyNs, hostNs + baseNs + delayNs);
     }
 
     private void rollWindow(long readyNs) {
@@ -225,13 +282,15 @@ final class HostTimestampFramePacer {
                 + "/" + tenths(reportMaxVariationNs)
                 + " delay_ms=" + tenths(delayNs)
                 + " later_than_delay=" + reportLateFrames
-                + " resets=" + reportResets;
+                + " resets=" + reportResets
+                + " catch_up_frames=" + reportCatchUpFrames;
         reportFrames = 0;
         reportLateFrames = 0;
         reportMaxVariationNs = 0L;
         reportVariationSumNs = 0L;
         reportResets = 0;
         reportUntimedFrames = 0;
+        reportCatchUpFrames = 0;
         return report;
     }
 

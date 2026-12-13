@@ -141,16 +141,39 @@ final class ClientSbsShaders {
     /** Downsamples a full frame with the fragment path's per-tap color conversion and RGBA8 export. */
     static String createModelInputCompute(int width, int height, int groupWidth, int groupHeight,
                                           boolean hdr) {
-        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, false);
+        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, false, width);
     }
 
     static String createRooksModelInputCompute(int width, int height, int groupWidth, int groupHeight,
                                                boolean hdr) {
-        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, true);
+        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, true, width);
+    }
+
+    static String createPortraitModelInputCompute(int width, int height, int contentWidth,
+                                                   int groupWidth, int groupHeight, boolean hdr) {
+        if (contentWidth <= 0 || contentWidth >= width || (width - contentWidth) % 2 != 0) {
+            throw new IllegalArgumentException("Portrait content must be centered on whole texels");
+        }
+        return createModelInputCompute(width, height, groupWidth, groupHeight, hdr, false, contentWidth);
+    }
+
+    // An aligned portrait has a period of two content widths. Each invocation owns the
+    // forward and reflected residue of one column in every period. These residues partition
+    // the entire row, so even padding wider than the picture needs no readback or barrier.
+    private static String mirrorPortraitColumns(int width, int contentWidth) {
+        return String.join("\n",
+                "  const int pad = " + (width - contentWidth) / 2 + ";",
+                "  const int period = " + (2 * contentWidth) + ";",
+                "  int forwardX = (pad + targetPixel.x) % period;",
+                "  int mirrorX = (pad + period - 1 - targetPixel.x) % period;",
+                "  for (int x = forwardX; x < " + width + "; x += period)",
+                "    imageStore(uTarget, ivec2(x, targetPixel.y), vec4(color, 1.0));",
+                "  for (int x = mirrorX; x < " + width + "; x += period)",
+                "    imageStore(uTarget, ivec2(x, targetPixel.y), vec4(color, 1.0));");
     }
 
     private static String createModelInputCompute(int width, int height, int groupWidth, int groupHeight,
-                                                   boolean hdr, boolean rooks) {
+                                                   boolean hdr, boolean rooks, int contentWidth) {
         return String.join("\n",
             "#version 310 es",
             "#extension GL_OES_EGL_image_external_essl3 : require",
@@ -167,7 +190,7 @@ final class ClientSbsShaders {
             rooks ? modelInputRooksSamplingFunctions(hdr) : modelInputSamplingFunctions(true, false, hdr),
             "void main() {",
             "  ivec2 targetPixel = ivec2(gl_GlobalInvocationID.xy);",
-            "  if (any(greaterThanEqual(targetPixel, ivec2(" + width + ", " + height + ")))) return;",
+            "  if (any(greaterThanEqual(targetPixel, ivec2(" + contentWidth + ", " + height + ")))) return;",
             "  vec2 sourceLo = vec2(targetPixel) * u_downsampleRatio;",
             rooks ? "" : "  vec2 sourceHi = vec2(targetPixel + ivec2(1)) * u_downsampleRatio;",
             rooks ? "  vec3 color = sampleRooks(sourceLo);"
@@ -177,7 +200,8 @@ final class ClientSbsShaders {
             "  color.rg = unpackHalf2x16(packHalf2x16(color.rg));",
             "  color.b = unpackHalf2x16(packHalf2x16(vec2(color.b, 0.0))).x;",
             "  color = roundEven(clamp(color, 0.0, 1.0) * 255.0) / 255.0;",
-            "  imageStore(uTarget, targetPixel, vec4(color, 1.0));",
+            contentWidth == width ? "  imageStore(uTarget, targetPixel, vec4(color, 1.0));"
+                    : mirrorPortraitColumns(width, contentWidth),
             "}");
     }
 

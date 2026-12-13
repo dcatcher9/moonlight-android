@@ -79,6 +79,8 @@ final class XrModeOptionsPane {
 
         int gameSourceDetailText();
 
+        boolean gameTransportPacked();
+
         String moviePictureFormatId();
 
         boolean onMoviePictureFormatSelected(String choiceId);
@@ -787,9 +789,18 @@ final class XrModeOptionsPane {
             return -1;
         }
         int fps = Math.round(XrPresentationPolicy.parseFrameRate(model.pendingQuality.frameRate, prefConfig.fps));
-        boolean packed = XrPresentationPolicy.usesPackedBitrateCost(mode);
+        // Authored Game eyes are exact copies, even during a flat fallback on a packed wire.
+        // Only Host AI applies the codec fit. A pending Game request costs mono until commit.
+        boolean fitPair = XrPresentationPolicy.usesCodecFittedBitrateCost(mode);
+        int width = size[0];
+        if (mode == PresentationMode.GAME_3D && host.gameTransportPacked()) {
+            if (width > Integer.MAX_VALUE / 2) {
+                return -1;
+            }
+            width *= 2;
+        }
         return XrBitrateRecommendation.recommendedKbps(
-                packed, size[0], size[1], fps, codecIdFor(prefConfig.videoFormat));
+                fitPair, width, size[1], fps, codecIdFor(prefConfig.videoFormat));
     }
 
     private static String codecIdFor(PreferenceConfiguration.FormatOption format) {
@@ -892,6 +903,13 @@ final class XrModeOptionsPane {
         LimeLog.info(String.format(Locale.US,
                 "XR mode options fit: raster=%dx%d contentHeight=%d physicalHeight=%.3fm",
                 hostWidth, targetHeightPixels, contentHeightPx, targetHeightMeters));
+    }
+
+    void onGameTransportChanged() {
+        if (controlUiState.getVisibleSurface() == XrControlUiState.Surface.MODE_OPTIONS
+                && PresentationMode.GAME_3D.name().equals(controlUiState.getModeOptionsId())) {
+            updateModeOptionsView();
+        }
     }
 
     void updateGameSourceViews() {

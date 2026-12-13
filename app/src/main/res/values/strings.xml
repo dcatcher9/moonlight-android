@@ -518,6 +518,8 @@
     <string name="xr_session_end_and_start">End current and start new</string>
     <string name="xr_session_resume_current">Resume current</string>
     <string name="xr_session_changed">The current session changed. Refreshing…</string>
+    <string name="xr_session_ended">The PC session ended. Start a new session from the library.</string>
+    <string name="xr_session_replaced">The running session changed. Select the session again from the library.</string>
     <string name="xr_mode_active">Active mode</string>
     <string name="xr_mode_options_title">Mode options</string>
     <string name="xr_mode_normal_source">Mono presentation</string>

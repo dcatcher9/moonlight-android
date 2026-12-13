@@ -18,7 +18,8 @@ client artifacts into the Apollo checkout.
 ## Current reuse and measurement scope
 
 Client SBS has one local content-driven Near reuse path. It compares every admitted finite model
-pixel with the retained real-inference input using the existing medium/strong/local thresholds.
+pixel with the retained real-inference input using medium, strong, local and cross-tile contrast
+checks defined in [the XR contract](android-xr-sbs.md#colordepth-scheduling-and-input-reuse).
 Positive source identity must advance and capture time must not move backward relative to that
 owner; neither 100 ms nor four callbacks forces refresh. Reused frames never replace the reference,
 so cumulative change beyond the retained owner's thresholds still requires real inference.
@@ -26,6 +27,14 @@ Generation and model/input-contract changes clear the owner, and a real inferenc
 is invalid or collapsed invalidates it; only a V2-valid real inference commits its input and owns
 reuse. The client scene-cut pipeline and its reliable-history holds were removed on 2026-11-14.
 The separate Exact equality/raw-model-cache tier has been removed.
+
+For a new device comparison, include SDR and HDR portrait streams at 2160 × 3840 and 2160 × 5120.
+Compare the full reflected input against exact-area filtering, check both folds and measure model
+render time separately from inference. Include a fractional crop that forces fragment fallback.
+Run the 2 × 128 and 8 × 128 moving bar cases across tile boundaries alongside cursor motion and
+scattered noise controls. In Smoothness and FPS cap, hold a proven static frame for several seconds
+before motion. Check the first stereo update and the 250 ms flat fallback under a deliberate inference
+stall. Historical performance numbers below predate these checks.
 
 Stats remains available, including its visible-only native wall timings, GL timer queries, device
 sampling and asynchronous depth health. The performance-logging switch, background typed
@@ -1337,6 +1346,9 @@ per-source-cell reflected aspect-fit mapping described above.
 Reuse follows Apollo's literal decoded-pixel thresholds: `16 x 16` tiles; per-channel absolute
 medium delta `>= 1/64` and strong delta `>= 0.20`; global medium and strong counts no greater than
 10% and 2.5%; and local strong count no greater than 75% for every tile with at least 64 pixels.
+The current client also rejects concentrated high contrast across multiple tiles as specified in
+[the XR contract](android-xr-sbs.md#colordepth-scheduling-and-input-reuse). The historical runs
+below used the original comparison.
 All expected pixels must be finite. The owner must be valid in the same generation, with a positive
 source sequence preceding the candidate and a capture timestamp no later than the candidate's.
 Elapsed time and callback count do not expire it; reuse never advances its owner. Cumulative content

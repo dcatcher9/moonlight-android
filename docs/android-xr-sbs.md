@@ -219,8 +219,8 @@ than its predecessor's is the same picture sent again, or one the host finished 
 is submitted when it is ready and is left out of the measurement, so that a still picture does
 not lengthen the delay. Two releases are kept four fifths of a
 frame interval apart, so a frame stamped at or before its predecessor's time follows it instead
-of replacing it unseen; only a frame overtaken while this thread was a whole spacing behind is
-discarded. After a live change in effective FPS, the output thread resets the timing estimator
+of replacing it unseen. When this thread falls a whole spacing behind it keeps only the newest
+due frame. After a live change in effective FPS, the output thread resets the timing estimator
 and schedules already-held Even buffers in FIFO order from the current time at the new spacing.
 The durable Surface refresh preference remains independent of this rate. The output dequeue's
 timeout is the release timer up to 1.5 ms before a release, and
@@ -233,6 +233,36 @@ display refreshes. Every
 mode logs the same measurement every five seconds as `Frame timing [...]`, so Lowest latency and
 Even can be compared on one stream. The former LFR /
 "Prefer lower delays" checkbox was an inverted duplicate and must not be reintroduced.
+
+Even treats a short burst following a delivery gap as one interruption. When ready time advances
+at least 55 ms more than host time and the variation exceeds the delay cap, the frame is ready
+for immediate release. Only its contribution to delay learning waits for the next timestamp.
+If the next frame arrives within one release spacing and within three quarters of its host
+interval, the spike and subsequent late frames stay out of the delay estimate. Otherwise the
+deferred sample goes back into the estimator. Reports still include the measured variations.
+Catch-up ends on an on-time frame, an unusable host timestamp, a clock reset, a rate change,
+or after 150 ms. During catch-up a newer eligible decoded output can replace the single waiting
+catch-up output in its existing release slot. Outputs that could open a mode transition do not
+participate. The render gate revalidates each submission. The five-second report counts confirmed
+catch-up outputs in `catch_up_frames` and the subset of supersessions from this rule in
+`burst_replaced`. Balanced and direct modes retain their own release policies.
+
+For Smoothness and FPS cap, direct presentation keeps the zero release timestamp. If the actual
+decoder output is the Client SBS SurfaceTexture, immediate release preserves the decoder PTS
+for source attribution. A missing timestamp still grants no proof. Explicit positive release
+timestamps retain their existing scheduling and attribution.
+
+The native compressed-frame queue follows the confirmed effective FPS of the active connection.
+Its normal capacity is `ceil(0.075 × FPS)` clamped to 3–8 frames. The sole producer applies the latest
+limit before admission. On a downshift, existing references drain under the old limit until the
+incoming frame fits the new one. A late callback from a prior connection cannot resize this queue.
+After at least 50 ms between complete decode units, the producer can admit additional dependent
+frames one slot at a time for up to 35 ms while the oldest queued frame is at most 35 ms old.
+The temporary limit is `ceil(0.150 × FPS)` clamped to 3–16 frames. This reserves no time for
+buffering and adds no wait to the receive path. `Video decode burst` logs an extra admission
+at most once a second. On a full queue a new self-contained H.264 or HEVC IDR with parameter
+sets, or an AV1 frame marked as a keyframe, can replace the old chain directly. Other overflows
+retain the decoder refresh path. In particular, an HEVC CRA does not authorize replacement.
 
 Stopping suppresses MediaCodec frame-rendered callback work immediately but keeps its callback
 looper alive until cleanup unregisters the listener and releases the codec. Only then is the looper
@@ -254,12 +284,24 @@ actual device output-buffer duration, capped at 20 ms. Audio focus authorizes wr
 start an empty track: current-generation PCM primes the existing device start threshold before
 playback begins. Focus loss, stop, and track replacement reset that priming. A permanent focus
 loss or a refused focus request is requested again when the stream window regains focus. This avoids playing
-through the native startup resync/discard interval. Queue and AudioTrack allocation sizes are unchanged.
+through the native startup resync/discard interval. On a dead AudioTrack, the audio thread tries
+the current route's low-latency and standard configurations immediately. If the route is unavailable,
+subsequent PCM callbacks retry after 100 ms with exponential backoff capped at 2 seconds. Focus loss
+pauses retries, stop cancels them and a generation check rejects a stale replacement. Only fresh
+PCM primes the replacement.
 Client gain/limiting always applies. Temporary per-sample peak/RMS metering and five-second level
 logs have been removed; bounded backlog-recovery warnings remain operational logs. A recovery
 warning requires a complete PCM write on the same playback generation; reaching the native queue
 target alone does not clear accumulated drops. The warning labels the queue duration sampled before
 that write. Partial/zero-progress attempts retain their drop totals until a complete write succeeds.
+
+After a discard, AudioDec smooths up to the first 2 ms of the next post-gain PCM block in place.
+All channels use the same ramp weight from their own last accepted sample. A missing previous
+sample, at least 60 ms discarded, or 60 ms since the last accepted write selects a ramp from
+silence instead. This estimates a possible underrun without querying the mixer. The recovery
+log identifies the join as `pcm_join=previous`, `silence` or `none`. Only a successfully written
+prefix updates the last frame. The playback generation invalidates it on focus loss or track
+replacement. No extra PCM is queued and a retry never applies gain or the ramp twice.
 
 AudioTrack and focus requests retain `USAGE_GAME` and identify the decoded audiovisual soundtrack
 as `CONTENT_TYPE_MOVIE`, which lets Android XR preserve stereo/surround channel rendering.
@@ -269,6 +311,11 @@ was removed after live qualification. Setup and replacement report requested set
 `AudioTrack.getPerformanceMode()`, actual buffer size and existing start threshold; playback does
 not poll these properties. See [XR stereo/surround audio](https://developer.android.com/develop/xr/jetpack-xr-sdk/add-spatial-audio#add-stereo-and-surround-sound-to-your-app)
 for the media-content classification contract.
+
+Physical keyboard events retain the original translated key and normalization flags per device and
+scan code, falling back to the Android key code when necessary. Multiple physical owners of a wire
+key share one press. Device removal releases that device's keys. Focus loss, ungrab and connection
+stop release all remaining presses and clear pending shortcuts. Late releases send no extra key-up.
 
 ## Direct SceneCore path
 
@@ -528,7 +575,8 @@ An identical encoder input can still have improving lossy reconstructions. For e
 the initial 500 ms after its first stereo presentation therefore continue ordinary color adoption
 before buffer retention becomes eligible. This is a bounded quality heuristic, not proof of decoded
 pixel equality; later codec-only refinement is held until changed input or a new IDR invalidates
-the source token. Once settled, valid static retention has no expiry and reads no settling clock.
+the source token. Once settled, valid static retention has no expiry. Each proven repeat records
+its latch time for the presentation watchdog.
 Neither settling nor retention changes the real inference/comparison owner or Near thresholds.
 Retention also requires one successful GPU-authenticated Near adoption for the current depth owner.
 Every real inference or owner reset clears that confirmation. Allocated textures are insufficient:
@@ -542,7 +590,7 @@ Near-identical reuse presents current color with the committed depth, profile, c
 and warp while freezing all downstream history. It always compares with the retained real-inference
 input, never the preceding reused frame. Content, valid ownership, and source ordering control the
 reuse lifetime; there is no elapsed-time or callback-gap refresh. This prevents a series of individually
-small changes from silently replacing the reference. A candidate outside the unchanged pixel-change
+small changes from silently replacing the reference. A candidate outside the pixel-change
 thresholds runs inference again.
 
 The separate Exact-input/raw-model memoization tier has been removed. There is no equality-only
@@ -592,6 +640,11 @@ Scheduling is readiness-driven rather than timer-driven:
   literal: `16 x 16` tiles, medium absolute channel
   delta `>= 1/64`, strong delta `>= 0.20`, at most 10% medium pixels globally, at most 2.5% strong
   pixels globally, and no more than 75% strong pixels in any tile with at least 64 admitted pixels.
+  The client also checks high-contrast changes spanning multiple tiles in the same reduction.
+  Each tile with at least 64 admitted pixels contributes `max(strong - 4, 0)` to C. Reject Near
+  when at least three tiles contribute, C exceeds 128 and `4 × C > medium + 64` across the grid.
+  Medium includes strong pixels. This catches thin moving features while allowing up to two
+  8 × 8 cursor footprints through this additional check.
   Every expected input pixel must be finite and admitted; malformed or incomplete evidence forces
   inference.
 - A near comparison is eligible only in the same renderer generation, with presentable depth,
@@ -646,10 +699,11 @@ Scheduling is readiness-driven rather than timer-driven:
   once, followed by one swap. There is no packed SBS offscreen texture or repeated packed-frame
   blit. Callback-driven drains with no adoption perform no draw or swap; SceneCore retains the last
   submitted buffer.
-- That retention is presentation-bounded when inference stalls: because the decoded route has no
-  authenticated host content clock, any successfully latched newer buffer conservatively counts as
-  a changed source. The prior packed pair remains eligible through exactly 250 ms from its matched
-  color capture; after that strict boundary a single deadline draw swaps current OES color duplicated
+- The prior packed pair remains eligible through exactly 250 ms from its matched color capture.
+  On motion after proven static repeats, measure that display deadline from the latest proven
+  repeat latch while the owner, source ordering, metadata epoch and transform remain valid.
+  An unproven delivery cannot extend this deadline. The original inference age and comparison
+  owner stay unchanged. After the deadline a single draw swaps current OES color duplicated
   flat, and later callbacks keep flat color live until a sufficiently fresh result is adopted. This
   fallback does not release slots or change depth, profile, camera, or comparison history.
 - The active color-slot lease remains renderer-owned until the next adoption. The newer color takes
@@ -927,8 +981,9 @@ Normal/Host AI switch must not ACK an interim current-mode tuple and overwrite t
 saved resolution before reconnecting into it.
 The Client-entry GL thread holds its mandatory initial draw until that fresh decoder callback, so
 the EGL owner cannot submit an empty first buffer over the retained SceneCore picture.
-The packed-swap watchdog starts only at that decoder-output edge; time spent waiting inside the
-decoder's own bounded fresh-IDR transaction does not consume the renderer's proof budget.
+Decoder output and the first matching packed swap can reach the UI thread in either order.
+Commit when both proofs match this transition. Start the packed-swap watchdog at the decoder
+output edge only if swap proof is still missing.
 
 Crossing Client SBS ownership or a live Host AI/Game packed-size boundary changes the decoder
 target or encoded dimensions. Before those transitions, close the compressed-frame gate and flush
@@ -981,8 +1036,16 @@ resume and the standard tokenless cancel request. Absence is not equivalent to a
 - Transport, authentication, and pre-frame startup failures preserve the last successful saved mode.
   Restoring its intent never supplies current host, stereo-source, or gamma proof.
 
+The video receiver applies a 10-second silence deadline from startup and from each accepted RTP
+packet, including after a partial first frame or successful playback. Poll timeouts and rejected
+packets cannot extend it. A separate 10-second deadline from the first accepted packet limits
+startup without a complete keyframe even when fragments keep arriving. The protocol has no idle
+signal for custom hosts intentionally sending a static image at 0.1 FPS or slower.
+
 An unexpected control-transport disconnect or loss of video traffic during an established stream
-automatically resumes the same session while the Activity remains foreground. Recovery reuses the
+automatically resumes the same session while the Activity remains foreground. A local ENet service
+failure uses the transport-disconnect code even when the local socket error is positive. The
+original error stays in the log. Host termination messages keep their own reason codes. Recovery reuses the
 ordinary native-stop, asynchronous XR/surface-release, and in-place Activity recreation path. It
 keeps the established Resume request, saved mode/quality, and captured view pose; it does not apply
 staged settings, cancel the host application, or fall back to a fresh launch. Restored Game and Movie
@@ -1004,12 +1067,21 @@ the ten-second control timeout; Apollo drops a silent peer sooner, so waiting ca
 A recovery scheduled without a network skips its backoff, and any recovery holds before surface
 release and recreation while no default network exists, showing that it is waiting for Wi-Fi; the
 returning network releases it immediately instead of spending attempts offline.
-Device sleep (removing the headset) while recovery is scheduled, or before a recovery attempt renders
-its first frame, keeps the stream Activity instead of cancelling. An interrupted attempt is stopped;
-the next `onStart` continues the held restart or schedules the next attempt within the same budget.
-Neither hold is a timer: the resumed request still meets fresh serverinfo, and an expired session
-ends through the Resume check. Sleep during an established or recovered stream remains an ordinary
-stop.
+Game checks for confirmed device sleep on screen-off and pause, with stop as a fallback. Either
+signal can arrive first. A pause while interactive leaves playback alone. Sleep during an established
+or recovered stream starts normal asynchronous disconnection before XR stop observers run, releases
+held input, and finishes Game without sending Quit. Surface and HTTP callbacks from the stopped
+attempt cannot start a new stream or reactivate controls. Debug builds log a single main-thread
+stack if a confirmed sleep transition is still pending after three seconds.
+
+Sleep while automatic recovery is scheduled, or before its first rendered frame, keeps Game.
+An interrupted attempt stops. A pending restart waits even if Wi-Fi returns before Android stops
+the Activity. Once Game is back in the foreground and the device is interactive, start, resume or
+screen-on continues the held restart exactly once within the original budget. This also covers a
+quick re-wear where pause is followed by resume without stop. Fresh serverinfo still decides whether
+the session exists. An expired or replaced session ends automatic recovery and returns to the PC
+library with a message. A manual request shows the specific refusal. Neither path launches a new
+session or cancels the current one.
 
 The host's current running-app identity must travel explicitly through the Game intent; elapsed
 client time is not a resume decision.
@@ -1168,6 +1240,12 @@ over the real portrait-content grid rather than the wider padded tensor grid. Ev
 is reflected before the decoder transform; mirroring only the center is incorrect where a
 footprint crosses a padding fold.
 
+Mode switches validate the encoded raster against the live decoder envelope even for an unchanged
+logical desktop. Use the negotiated Host AI fit and reserve exact double width for a capable Game
+provider when the codec permits it. Check the actual ACK raster again before adoption. A decoder
+without adaptive limits can reconfirm its current raster. An unsupported automatic Game widening
+leaves the confirmed mono transport in place.
+
 The settings truly shared by all five modes are **codec, video frame pacing, HDR, stream gamma,
 Full/Limited video range, audio layout, and play audio on the host PC**. The App Settings pane
 edits this shared set for the current app on the current PC, plus the current presentation mode's
@@ -1300,7 +1378,12 @@ reads it. A compatible EGL context allocates immutable RGBA8 model input targets
 stream starts below the compute ratio range. The renderer compiles the separate 8 × 8 SDR and
 16 × 4 HDR programs when the stream first reaches an eligible size in that context. A same-context resize can
 activate compute on the existing targets. Compute creation tries the exact area program if the
-4-Rooks program cannot compile. Reflected padding, other stream sizes, and compute setup or
+4-Rooks program cannot compile. A separate exact-area compute path handles portrait sources
+384–5760 pixels tall on the 672 × 384 model when the content and both side pads occupy whole
+columns. Each invocation filters one content texel and writes all corresponding reflected
+columns, including folds wider than the content. For 2160 × 3840 and 2160 × 5120 this filters
+216 and 162 columns respectively while writing all 672. The full model input and inference shape
+stay unchanged. Non-aligned reflected padding, other unsupported sizes, and compute setup or
 first-dispatch failure use the fragment path, with exact area weights for downsampling. The
 4-Rooks approximation applies only to the model input. The matched-color and stereo output
 paths still use the stream's decoded color.
@@ -1399,7 +1482,9 @@ mode row owns that mode's resolution/FPS/bitrate tuple. Resolution uses visual c
 first group and every portrait choice beginning on the row below; either group may wrap further
 when the panel is narrow. FPS uses a compact segmented control, and bitrate uses a connected
 six-rung segmented ladder at **50 / 70 / 100 / 140 / 200 / 300 Mbps**, with the stream-shape
-recommendation marked on its rung. The
+recommendation marked on its rung. Game uses mono cost until its packed transport is confirmed.
+Then the marker reflects both full-width eyes, even during a duplicate-eye source fallback.
+Changing the marker leaves the selected bitrate and saved settings untouched. The
 row identifies Global versus This App inheritance, shows the tuple currently backing the
 live decoder, and automatically applies selections through a guarded live transaction or an owned
 stream restart.
@@ -1533,7 +1618,7 @@ Home requests the optional `EYE_TRACKING_FINE` runtime permission once when the 
 device with eye input. Android retains a normal grant across launches; an app-level marker also
 prevents repeated automatic prompts after denial or permission revocation. Access can be changed
 later in Android's app permission settings. The streaming tracker only checks the existing grant
-and never opens a permission dialog; fine eye tracking is enabled only while collapsed and foregrounded.
+and never opens a permission dialog. It samples eyes only while the pill is collapsed and Game is resumed.
 `XrDockGazeTracker` samples coherent perception snapshots at 30 Hz, transforms each open, tracked eye
 ray through the tracked head pose into the dock's local space, and tests its current scaled target.
 Eye pose orientation follows [OpenXR's eye axes](https://registry.khronos.org/OpenXR/specs/1.1/man/html/XrEyeANDROID.html):
@@ -1542,7 +1627,10 @@ The SDK's native eye pose is passed through without an orientation flip. Regress
 this actual direction through the coordinate transform instead of mocking a reversed ray into a hit.
 Brief blinks or missing tracking retain a hit for at most 150 ms. A valid look away starts the
 separate 250 ms shrink grace period immediately, avoiding shrink/expand pulses during brief gaze slips.
-It stops sampling and disables eye tracking on reveal, Activity stop, or destruction. Raw eye poses
+Reveal stops sampling immediately and schedules a foreground disable. Pause, stop and destruction
+cancel sampling and pending configuration work. The Activity-bound XR session pauses perception
+and retains its configuration. The tracker avoids synchronous configuration during XR shutdown,
+rechecks visibility and permission after resume, and leaves terminal cleanup to the session. Raw eye poses
 are neither saved nor logged. Debug builds emit six bounded two-second operational summaries after
 activation (snapshot/head/eye availability and target-hit counts), plus scale-transition diagnostics,
 to distinguish missing tracking from presentation failures. Denied permission or unsupported tracking leaves ordinary activation
@@ -1595,12 +1683,17 @@ frames measured while Stats was visible and read 0 when no frame was measured. C
 no sample in the current window read as not sampled rather than zero.
 
 The pane shows the video size, HDR/SDR and range, negotiated codec/profile and Android decoder,
-low-latency component/options, output-pacing policy, sender/receive/output/release/surface FPS,
-network bandwidth/loss/RTT, host/decode latency, app CPU core-equivalent load, and device GPU
+low-latency component/options, output-pacing policy, sequence/receive/output/release/surface FPS,
+network bandwidth and RTT, video delivery, host/decode latency, app CPU core-equivalent load, and device GPU
 busy/clock. Client SBS adds Android thermal status, model/backend/input shape,
 latch/inference/reuse/output FPS, near-identical reuse ratio, host-proven repeats, content/invalid
 rejection counts, decision-read wall, LiteRT call wall, real result age, and four separate GL GPU
 averages. There are no exact-reuse or age/frame-gap rejection counters.
+Receive FPS counts frames reassembled after FEC, before decoder admission. Sequence FPS includes
+the intervening frame numbers. Video delivery reports gaps as a percentage of received plus
+missing frames. Sender skips can contribute. Decoder drops count local overflow, refresh flushes
+and associated recovery discards separately. Connection quality warnings use completed transport
+frames before decoder admission. The last frame admitted for decoder recovery remains independent.
 On updated Apollo-3D hosts, host processing latency measures the current conversion pass through
 packet publication; retained encoder-input repeats carry no processing sample. Accurate source
 content age remains a separate host diagnostic measurement, not part of this processing average.

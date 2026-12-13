@@ -799,6 +799,12 @@ public class XrStreamPresenter {
                     }
 
                     @Override
+                    public boolean gameTransportPacked() {
+                        return currentPresenterMode == PresentationMode.GAME_3D
+                                && gameWireMode == MoonBridge.SBS_MODE_GAME_SBS;
+                    }
+
+                    @Override
                     public String moviePictureFormatId() {
                         return XrStreamPresenter.this.moviePictureFormatId();
                     }
@@ -2338,6 +2344,29 @@ public class XrStreamPresenter {
     }
 
     /**
+     * A logical tuple can be unchanged while switching from mono to two encoded eyes. Only
+     * the presenter knows the negotiated codec and whether Game can later widen in place.
+     */
+    private boolean decoderCanEnterMode(com.limelight.Game game, PresentationMode mode,
+                                        int width, int height) {
+        if (game == null) {
+            return false;
+        }
+        int[] raster = XrPresentationPolicy.decoderStreamDimensions(
+                mode, width, height, hostSbsVideoFormat);
+        int[] envelope = game.getDecoderAdaptiveEnvelope();
+        int[] current = game.getDecoderOutputDimensions();
+        if (!XrPresentationPolicy.decoderCanAdoptRaster(raster[0], raster[1], envelope, current)) {
+            return false;
+        }
+        // Game enters mono. Reserve the exact packed width when this codec can carry it.
+        // A codec-incompatible pair stays mono even after a restart.
+        return mode != PresentationMode.GAME_3D || !gameProviderV1Supported
+                || 2L * width > HostSbsGeometry.maxPackedWidthForVideoFormat(hostSbsVideoFormat)
+                || XrPresentationPolicy.decoderCanAdoptRaster(width * 2, height, envelope, current);
+    }
+
+    /**
      * Requests an inactive Client mode's saved tuple while SceneCore keeps presenting the old
      * producer. No decoder recovery, Surface handoff, EGL resize, or interpretation change starts
      * until the correlated host ACK supplies the authoritative tuple.
@@ -2371,8 +2400,12 @@ public class XrStreamPresenter {
         }
 
         com.limelight.Game game = hostGame();
-        int transitionGeneration = game != null
-                ? game.beginDecoderPresentationModeTransition() : 0;
+        if (!decoderCanEnterMode(game, nextMode, size[0], size[1])) {
+            abortPendingModeStart();
+            controlActionListener.onPresentationModeNeedsReconnect(nextMode);
+            return;
+        }
+        int transitionGeneration = game.beginDecoderPresentationModeTransition();
         if (!decoderTransitionGenerations.beginMode(transitionGeneration)) {
             abortPendingModeStart();
             reportLiveQualityStartFailure(
@@ -2648,6 +2681,14 @@ public class XrStreamPresenter {
                 prefConfig.width + "x" + prefConfig.height,
                 XrStatsFormat.formatFrameRate(currentFps), prefConfig.bitrate);
         boolean resolutionChanged = size[0] != prefConfig.width || size[1] != prefConfig.height;
+        if (isGameSourceWidening(desiredWireMode)
+                && (2L * size[0] > HostSbsGeometry.maxPackedWidthForVideoFormat(hostSbsVideoFormat)
+                || !XrPresentationPolicy.decoderCanAdoptRaster(size[0] * 2, size[1],
+                        game.getDecoderAdaptiveEnvelope(), game.getDecoderOutputDimensions()))) {
+            // Keep the confirmed mono transport and let reconcileGameSource latch this failure.
+            LimeLog.warning("XR: Game stereo exceeds the configured decoder limits");
+            return false;
+        }
 
         int requestId = nextVideoModeRequestId();
 
@@ -2804,11 +2845,20 @@ public class XrStreamPresenter {
             return;
         }
 
+        int[] decoderOutput = game.getDecoderOutputDimensions();
+        if (!XrPresentationPolicy.decoderCanAdoptRaster(exactEncodedWidth, exactEncodedHeight,
+                game.getDecoderAdaptiveEnvelope(), decoderOutput)) {
+            // The authoritative fit may differ from the estimate. Never resize or persist an
+            // ACK whose geometry the decoder cannot retain for recovery.
+            LimeLog.severe("XR: atomic ACK raster outside decoder limits; forcing reconnect");
+            requireMandatoryLiveQualityResync(
+                    shouldCommitStagedSettingsForResync(pendingLiveQualityOrigin), false);
+            return;
+        }
         lastPresentationStateGeneration = stateGeneration;
         pendingExactEncodedWidth = exactEncodedWidth;
         pendingExactEncodedHeight = exactEncodedHeight;
         effectiveEncoderBitrateKbps = acknowledged.effectiveEncoderBitrateKbps;
-        int[] decoderOutput = game.getDecoderOutputDimensions();
         if (pendingLiveQualityOrigin != LiveQualityRequestOrigin.GAME_SOURCE
                 && XrPresentationPolicy.canSettleAtomicQualityWithoutDecoderTransition(
                 isAckFirstModeTransitionPending(), previousLiveQuality,
@@ -3330,6 +3380,7 @@ public class XrStreamPresenter {
                 && pendingDesiredWireMode != MoonBridge.SBS_MODE_GAME_SBS)) {
             return;
         }
+        boolean transportChanged = gameWireMode != pendingDesiredWireMode;
         gameWireMode = pendingDesiredWireMode;
         boolean changedGeneration = confirmedGamePresentationGeneration != lastPresentationStateGeneration;
         confirmedGamePresentationGeneration = lastPresentationStateGeneration;
@@ -3343,6 +3394,9 @@ public class XrStreamPresenter {
         }
         if (surfaceEntity != null && !surfaceEntity.isDisposed()) {
             surfaceEntity.setStereoMode(stereoModeFor(PresentationMode.GAME_3D));
+        }
+        if (transportChanged) {
+            modeOptionsPane.onGameTransportChanged();
         }
         modeOptionsPane.updateGameSourceViews();
     }
@@ -3708,13 +3762,14 @@ public class XrStreamPresenter {
             if (!decoderTransitionGenerations.dispatchModeIfCurrent(
                     transitionGeneration,
                     () -> {
+                        boolean ackFirstReady = false;
                         if (isAckFirstModeTransitionPending()) {
                             int[] expected = expectedLiveQualityDecoderDimensions();
                             int[] actual = ((com.limelight.Game) activity)
                                     .getDecoderOutputDimensions();
                             int actualWidth = actual != null ? actual[0] : 0;
                             int actualHeight = actual != null ? actual[1] : 0;
-                            liveQualityConfirmations.onDecoderOutput(
+                            ackFirstReady = liveQualityConfirmations.onDecoderOutput(
                                     actualWidth, actualHeight,
                                     expected[0], expected[1]);
                             if (decoderMismatchRequiresMandatoryResync(
@@ -3731,7 +3786,10 @@ public class XrStreamPresenter {
                                 return;
                             }
                         }
-                        if (XrPresentationPolicy.requiresClientPackedSwapProof(currentPresenterMode, pendingMode)) {
+                        // SurfaceTexture can post the swap before MediaCodec returns from release.
+                        // Its one-shot listener will not run again once both proofs are present.
+                        if (!ackFirstReady && XrPresentationPolicy.requiresClientPackedSwapProof(
+                                currentPresenterMode, pendingMode)) {
                             LimeLog.info("XR: fresh Client SBS decoder input reached; awaiting "
                                     + "first packed swap");
                             armClientSbsModeSwapTimeout(transitionGeneration);

@@ -46,6 +46,7 @@ final class XrDockGazeTracker implements AutoCloseable {
     private final Consumer<Boolean> onGazeChanged;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable sampleRunnable = this::sample;
+    private final Runnable reconcileRunnable = this::reconcileTracking;
     private final LifecycleEventObserver lifecycleObserver;
     private boolean active;
     private boolean closed;
@@ -73,16 +74,17 @@ final class XrDockGazeTracker implements AutoCloseable {
             if (closed) {
                 return;
             }
-            if ((event == Lifecycle.Event.ON_START || event == Lifecycle.Event.ON_RESUME)
-                    && active) {
-                // Game.onStart() may run before ComponentActivity dispatches STARTED. Preserve
-                // the caller's intent and retry once lifecycle eligibility has caught up.
-                startIfReady();
+            if (event == Lifecycle.Event.ON_RESUME) {
+                // Wait for the XR Session's own resume observer. The pill or the permission
+                // may have changed while the runtime retained its previous configuration.
+                handler.removeCallbacks(reconcileRunnable);
+                handler.post(reconcileRunnable);
             }
-            else if (event == Lifecycle.Event.ON_STOP) {
-                handler.removeCallbacks(sampleRunnable);
-                publish(false);
-                disableTracking();
+            else if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
+                // Session pauses the runtimes and cancels perception updates on ON_PAUSE.
+                // configure() blocks on its configuration mutex, so never call it from the
+                // stop path or the presenter refresh that follows Game.onStop().
+                suspendSampling();
             }
             else if (event == Lifecycle.Event.ON_DESTROY) {
                 close();
@@ -98,23 +100,36 @@ final class XrDockGazeTracker implements AutoCloseable {
             return;
         }
         this.active = active;
+        handler.removeCallbacks(reconcileRunnable);
         handler.removeCallbacks(sampleRunnable);
         if (active) {
-            startIfReady();
+            reconcileTracking();
         }
         else {
             publish(false);
-            disableTracking();
+            // The presenter also deactivates the pill immediately before terminal cleanup.
+            // Stop sampling now, and let pause or close cancel the foreground reconfiguration.
+            if (trackingEnabled && isForeground()) {
+                handler.post(reconcileRunnable);
+            }
         }
     }
 
-    private void startIfReady() {
-        if (closed || !active || !isForeground() || configurationFailed || !isSupported()) {
+    private void suspendSampling() {
+        handler.removeCallbacks(reconcileRunnable);
+        handler.removeCallbacks(sampleRunnable);
+        publish(false);
+    }
+
+    private void reconcileTracking() {
+        if (closed || !isForeground()) {
             return;
         }
         // Home owns permission setup. A stream only consumes its saved OS grant and must never
         // interrupt playback by opening a consent dialog when the dock first collapses.
-        if (!hasPermission()) {
+        if (!active || configurationFailed || !isSupported() || !hasPermission()
+                || target.isDisposed()) {
+            disableTracking();
             return;
         }
         if (!trackingEnabled) {
@@ -170,7 +185,7 @@ final class XrDockGazeTracker implements AutoCloseable {
         return !activity.isFinishing() && !activity.isDestroyed()
                 && activity instanceof ComponentActivity
                 && ((ComponentActivity) activity).getLifecycle().getCurrentState()
-                        .isAtLeast(Lifecycle.State.STARTED);
+                        .isAtLeast(Lifecycle.State.RESUMED);
     }
 
     private void sample() {
@@ -296,7 +311,7 @@ final class XrDockGazeTracker implements AutoCloseable {
     }
 
     private void disableTracking() {
-        if (!trackingEnabled) {
+        if (!trackingEnabled || !isForeground()) {
             return;
         }
         // Clear ownership before configuring, so even a runtime failure cannot cause repeated
@@ -328,8 +343,8 @@ final class XrDockGazeTracker implements AutoCloseable {
         if (activity instanceof ComponentActivity) {
             ((ComponentActivity) activity).getLifecycle().removeObserver(lifecycleObserver);
         }
-        handler.removeCallbacks(sampleRunnable);
-        publish(false);
-        disableTracking();
+        // The Activity-bound Session owns final runtime destruction. Do not reconfigure it
+        // as the presenter disposes its panel or while Android is destroying the Activity.
+        suspendSampling();
     }
 }

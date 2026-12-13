@@ -124,6 +124,8 @@ final class ClientSbsDecoderFrameSource {
     long lastLatchedSurfaceTimestampNs = Long.MIN_VALUE;
     /** Callback sequence of the buffer most recently latched by updateTexImage(). */
     long latchedFrameSequence;
+    /** Local observation time for a proven repeat. Never use a potentially delayed draw time. */
+    long sourceIdentityLatchedAtNs;
     boolean hasFrameForActiveGeneration;
     final float[] videoTextureTransform = {
             1.0f, 0.0f, 0.0f, 0.0f,
@@ -458,6 +460,7 @@ final class ClientSbsDecoderFrameSource {
                 // matrix.
                 texture.getTransformMatrix(videoTextureTransform);
                 latchedFrameSequence = frameCallbackSequence;
+                sourceIdentityLatchedAtNs = latchedSourceIdentity.sourceId > 0 ? System.nanoTime() : 0L;
                 hasFrameForActiveGeneration = true;
                 perf.recordCounter(perf.perfGlLatches);
                 return true;

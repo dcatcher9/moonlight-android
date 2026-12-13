@@ -205,6 +205,86 @@ public final class ClientSbsGpuNearReuseDecisionInstrumentedTest {
     }
 
     @Test
+    public void thinObjectsRejectAcrossTilePhasesWithoutPenalizingNoiseAndSmallMotion() {
+        final int width = 672, height = 384;
+        try (EglFixture ignored = EglFixture.create();
+             ClientSbsGpuNearReuseClassifier classifier =
+                     new ClientSbsGpuNearReuseClassifier(width, height)) {
+            int[] textures = {createTexture(0, width, height), createTexture(0, width, height)};
+            int[] inputs = createInputBuffers(width, height);
+            int state = createProcessorStateBuffer();
+            try {
+                classifier.reset();
+                classifier.processRendererOwnedAndPack(writable(classifier, textures), inputs[0],
+                        false, 1L, 0, 100L, 1_000_000_000L, true);
+                classifier.commitAcceptedFrame(state);
+                ByteBuffer rgba = ByteBuffer.allocateDirect(width * height * 4);
+                long token = 2L;
+                for (int thickness : new int[]{2, 8}) {
+                    for (int offset = 0; offset < 16; offset++) {
+                        fillPatch(rgba, width, 32 + offset, 64 + offset, thickness, 128, 255);
+                        classifyPatch(classifier, textures, inputs[1], rgba, width, height, token++,
+                                ClientSbsNearIdenticalPolicy.REASON_CONTENT_STRONG);
+                    }
+                }
+                // Old and new cursor footprints straddle eight tiles.
+                fillPatch(rgba, width, 12, 12, 8, 8, 255);
+                fillPatch(rgba, width, 44, 28, 8, 8, 255);
+                classifyPatch(classifier, textures, inputs[1], rgba, width, height, token++,
+                        ClientSbsNearIdenticalPolicy.REASON_REUSE);
+                // Two isolated tiles exceed the count floor but lack spatial support.
+                fillPatch(rgba, width, 0, 0, 10, 10, 255);
+                fillPatch(rgba, width, 32, 0, 10, 10, 255);
+                classifyPatch(classifier, textures, inputs[1], rgba, width, height, token++,
+                        ClientSbsNearIdenticalPolicy.REASON_REUSE);
+                // Four strong speckles per tile across the frame stay below the global limit.
+                for (int y = 0; y < height; y += 16) {
+                    for (int x = 0; x < width; x += 16) {
+                        fillPatch(rgba, width, x, y, 2, 2, 255);
+                    }
+                }
+                classifyPatch(classifier, textures, inputs[1], rgba, width, height, token++,
+                        ClientSbsNearIdenticalPolicy.REASON_REUSE);
+                // 4 * (1024 - 8 * 4) = 3968. Equality with medium + 64 is inclusive.
+                for (int extra : new int[]{2880, 2879}) {
+                    fillPatch(rgba, width, 32, 64, 8, 128, 255);
+                    fillPatch(rgba, width, 128, 64, 45, 64, 16);
+                    if (extra < 2880) fillPatch(rgba, width, 128, 64, 1, 1, 0);
+                    classifyPatch(classifier, textures, inputs[1], rgba, width, height, token++,
+                            extra == 2880 ? ClientSbsNearIdenticalPolicy.REASON_REUSE
+                                    : ClientSbsNearIdenticalPolicy.REASON_CONTENT_STRONG);
+                }
+            } finally {
+                GLES20.glDeleteTextures(textures.length, textures, 0);
+                GLES30.glDeleteBuffers(inputs.length, inputs, 0);
+                GLES30.glDeleteBuffers(1, new int[]{state}, 0);
+            }
+        }
+    }
+
+    private static void fillPatch(ByteBuffer rgba, int width, int x, int y, int w, int h, int red) {
+        for (int row = y; row < y + h; row++) {
+            for (int col = x; col < x + w; col++) rgba.put((row * width + col) * 4, (byte) red);
+        }
+    }
+
+    private static void classifyPatch(ClientSbsGpuNearReuseClassifier classifier, int[] textures,
+                                      int input, ByteBuffer rgba, int width, int height,
+                                      long token, int reason) {
+        int texture = writable(classifier, textures);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
+        GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, width, height,
+                GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, rgba);
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
+        processLazy(classifier, texture, input, token, 100L + token, 1_000_000_000L + token);
+        assertDecision(classifier, reason == ClientSbsNearIdenticalPolicy.REASON_REUSE
+                ? ClientSbsNearIdenticalPolicy.DECISION_REUSE_TAG
+                : ClientSbsNearIdenticalPolicy.DECISION_INFER_TAG, reason, token);
+        classifier.discardPendingFrame();
+        for (int i = 0; i < rgba.capacity(); i += 4) rgba.putInt(i, 0);
+    }
+
+    @Test
     public void longLivedNearReuseKeepsRealOwnerAndRejectsCumulativeChange() {
         try (EglFixture ignored = EglFixture.create();
              ClientSbsGpuNearReuseClassifier classifier =
@@ -405,6 +485,10 @@ public final class ClientSbsGpuNearReuseDecisionInstrumentedTest {
     }
 
     private static int createTexture(int channel) {
+        return createTexture(channel, WIDTH, HEIGHT);
+    }
+
+    private static int createTexture(int channel, int width, int height) {
         int[] texture = new int[1];
         GLES20.glGenTextures(1, texture, 0);
         assertTrue(texture[0] != 0);
@@ -413,7 +497,7 @@ public final class ClientSbsGpuNearReuseDecisionInstrumentedTest {
                 GLES20.GL_NEAREST);
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER,
                 GLES20.GL_NEAREST);
-        uploadTexture(channel, false);
+        uploadTexture(channel, false, width, height);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
         assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError());
         return texture[0];
@@ -421,14 +505,14 @@ public final class ClientSbsGpuNearReuseDecisionInstrumentedTest {
 
     private static void updateTexture(int texture, int channel) {
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, texture);
-        uploadTexture(channel, true);
+        uploadTexture(channel, true, WIDTH, HEIGHT);
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, 0);
         assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError());
     }
 
-    private static void uploadTexture(int channel, boolean update) {
-        ByteBuffer pixels = ByteBuffer.allocateDirect(WIDTH * HEIGHT * 4);
-        for (int index = 0; index < WIDTH * HEIGHT; index++) {
+    private static void uploadTexture(int channel, boolean update, int width, int height) {
+        ByteBuffer pixels = ByteBuffer.allocateDirect(width * height * 4);
+        for (int index = 0; index < width * height; index++) {
             pixels.put((byte) channel);
             pixels.put((byte) channel);
             pixels.put((byte) channel);
@@ -437,18 +521,22 @@ public final class ClientSbsGpuNearReuseDecisionInstrumentedTest {
         }
         pixels.flip();
         if (update) {
-            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, WIDTH, HEIGHT,
+            GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, width, height,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
         } else {
-            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, WIDTH, HEIGHT, 0,
+            GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0,
                     GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixels);
         }
     }
 
     private static int[] createInputBuffers() {
+        return createInputBuffers(WIDTH, HEIGHT);
+    }
+
+    private static int[] createInputBuffers(int width, int height) {
         int[] buffers = new int[ClientSbsGpuNearReuseClassifier.NEAR_IDENTICAL_DECISION_SLOT_COUNT];
         GLES30.glGenBuffers(buffers.length, buffers, 0);
-        int bytes = WIDTH * HEIGHT * 3 * Float.BYTES;
+        int bytes = width * height * 3 * Float.BYTES;
         for (int buffer : buffers) {
             assertTrue(buffer != 0);
             GLES30.glBindBuffer(GLES31.GL_SHADER_STORAGE_BUFFER, buffer);

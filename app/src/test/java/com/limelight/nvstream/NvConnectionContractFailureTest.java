@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 @RunWith(RobolectricTestRunner.class)
 @Config(sdk = 35, shadows = com.limelight.shadows.ShadowMoonBridge.class)
 public final class NvConnectionContractFailureTest {
-    private static final class ContractViolatingConnection extends NvConnection {
+    private static class ContractViolatingConnection extends NvConnection {
         final AtomicInteger attempts = new AtomicInteger();
 
         ContractViolatingConnection() {
@@ -50,6 +50,32 @@ public final class NvConnectionContractFailureTest {
             attempts.incrementAndGet();
             throw new HostSessionContractException(
                     "Host returned a missing or mismatched session token");
+        }
+    }
+
+    @Test public void unavailableSessionBypassesGenericErrorAndHttpRetries() throws Exception {
+        for (HostSessionLaunchRequest.Action reason : new HostSessionLaunchRequest.Action[] {
+                HostSessionLaunchRequest.Action.SESSION_ENDED,
+                HostSessionLaunchRequest.Action.SESSION_CHANGED }) {
+            ContractViolatingConnection connection = new ContractViolatingConnection() {
+                @Override boolean startApp() throws IOException {
+                    attempts.incrementAndGet();
+                    throw new SessionUnavailableException(reason);
+                }
+            };
+            NvConnectionListener listener = mock(NvConnectionListener.class);
+            when(listener.stageFailed(anyString(), anyInt(), anyInt())).thenReturn(true);
+            connection.start(mock(AudioRenderer.class), mock(VideoDecoderRenderer.class), listener);
+            Thread worker = ReflectionHelpers.getField(connection, "connectionThread");
+            if (worker != null) {
+                worker.join(5000);
+                assertFalse(worker.isAlive());
+            }
+            assertEquals(1, connection.attempts.get());
+            verify(listener).hostSessionUnavailable(
+                    reason == HostSessionLaunchRequest.Action.SESSION_ENDED);
+            verify(listener, never()).stageFailed(anyString(), anyInt(), anyInt());
+            assertFalse((Boolean) ReflectionHelpers.getField(connection, "connectionPermitHeld"));
         }
     }
 

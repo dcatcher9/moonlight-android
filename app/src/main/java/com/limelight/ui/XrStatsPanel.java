@@ -233,9 +233,9 @@ final class XrStatsPanel {
         }
 
         if (stream != null) {
-            addStatsRow("FPS sender / receive",
-                    String.format(Locale.US, "%.1f / %.1f",
-                            stream.getStreamSequenceFps(), stream.getReceivedFps()),
+            addStatsRow("FPS sequence / receive",
+                    Float.isFinite(stream.getReceivedFps()) ? String.format(Locale.US, "%.1f / %.1f",
+                            stream.getStreamSequenceFps(), stream.getReceivedFps()) : "n/a",
                     paletteColor(R.color.xr_text_primary));
             String presentedFps = Float.isFinite(stream.getDecoderPresentedFps())
                     ? String.format(Locale.US, "%.1f", stream.getDecoderPresentedFps()) : "n/a";
@@ -251,10 +251,13 @@ final class XrStatsPanel {
             String rtt = stream.hasEstimatedRtt()
                     ? String.format(Locale.US, "%d ms", stream.getEstimatedRttMs())
                     : "n/a";
-            addStatsRow("Network",
-                    String.format(Locale.US, "%s | loss %.2f%% | RTT %s",
-                            bandwidth, stream.getNetworkLossPercent(), rtt),
-                    stream.getNetworkLossPercent() > 1.0f
+            addStatsRow("Network", bandwidth + " | RTT " + rtt, paletteColor(R.color.xr_text_primary));
+            String gaps = Float.isFinite(stream.getTransportGapPercent())
+                    ? String.format(Locale.US, "%.2f%%", stream.getTransportGapPercent()) : "n/a";
+            String drops = stream.getDecoderDroppedFrames() >= 0
+                    ? String.valueOf(stream.getDecoderDroppedFrames()) : "n/a";
+            addStatsRow("Video delivery", "Transport gaps " + gaps + " | Decoder drops " + drops,
+                    stream.getTransportGapPercent() > 1.0f || stream.getDecoderDroppedFrames() > 0
                             ? paletteColor(R.color.xr_status_warn) : paletteColor(R.color.xr_text_primary));
 
             addStatsRow("Host / decode avg / max",

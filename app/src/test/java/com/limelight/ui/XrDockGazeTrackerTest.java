@@ -127,6 +127,7 @@ public final class XrDockGazeTrackerTest {
 
         tracker.setActive(false);
         tracker.setActive(false);
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         tracker.close();
         tracker.close();
         tracker.setActive(true);
@@ -154,26 +155,90 @@ public final class XrDockGazeTrackerTest {
     }
 
     @Test
-    public void activationBeforeStartedWaitsForLifecycleAndStopsSamplingInBackground() {
+    @SuppressWarnings("unchecked")
+    public void gazeWaitsForResumeAndReusesPausedConfigurationWithoutBackgroundReads() {
         Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
                 XrEyeTrackingPermission.PERMISSION);
+        CoreState frame = mock(CoreState.class);
+        StateFlow<CoreState> frames = mock(StateFlow.class);
+        when(frames.getValue()).thenReturn(frame);
+        when(session.getState()).thenReturn(frames);
         controller.pause().stop();
         tracker.setActive(true);
+        controller.restart().start();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         verify(session, never()).configure(any());
 
-        controller.restart().start().resume();
-        verify(session, times(1)).configure(any());
-        controller.pause().stop();
-        verify(session, times(2)).configure(any());
+        try (MockedStatic<PerceptionStateExt> ignored = mockStatic(PerceptionStateExt.class)) {
+            controller.resume();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            verify(session).getState();
+            updateGaze(true, true);
+            controller.pause();
+            assertEquals(java.util.Arrays.asList(true, false), gazeChanges);
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+            controller.stop();
+            // Mirror the presenter's stop and start notifications around Game.onStop/onStart.
+            tracker.setActive(false);
+            tracker.setActive(true);
+            controller.restart().start();
+            Shadows.shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(100));
+            verify(session).getState();
+            verify(session).configure(any());
 
-        // The observer retains desired activation, even if the caller could not receive STARTED
-        // yet, and repeated START/RESUME notifications still perform one configure per transition.
+            controller.resume();
+            Shadows.shadowOf(Looper.getMainLooper()).idle();
+            verify(session, times(2)).getState();
+            verify(session).configure(any());
+        }
+    }
+
+    @Test
+    public void pauseCancelsQueuedDisableAndResumeHonorsHiddenPill() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                XrEyeTrackingPermission.PERMISSION);
+        tracker.setActive(true);
+        tracker.setActive(false);
+        controller.pause().stop();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        verify(session).configure(any());
+
         controller.restart().start().resume();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
         ArgumentCaptor<Config> configs = ArgumentCaptor.forClass(Config.class);
-        verify(session, times(3)).configure(configs.capture());
+        verify(session, times(2)).configure(configs.capture());
         assertEquals(EyeTrackingMode.FINE_TRACKING, configs.getAllValues().get(0).getEyeTracking());
         assertEquals(EyeTrackingMode.DISABLED, configs.getAllValues().get(1).getEyeTracking());
-        assertEquals(EyeTrackingMode.FINE_TRACKING, configs.getAllValues().get(2).getEyeTracking());
+        verify(session, never()).getState();
+    }
+
+    @Test
+    public void permissionRevocationWhilePausedDisablesBeforeReadingAgain() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                XrEyeTrackingPermission.PERMISSION);
+        tracker.setActive(true);
+        controller.pause();
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).denyPermissions(
+                XrEyeTrackingPermission.PERMISSION);
+        controller.resume();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        verify(session, times(2)).configure(any());
+        assertEquals(EyeTrackingMode.DISABLED, session.getConfig().getEyeTracking());
+        verify(session, never()).getState();
+    }
+
+    @Test
+    public void terminalPresenterCleanupNeverConfiguresOrReadsAfterStop() {
+        Shadows.shadowOf(RuntimeEnvironment.getApplication()).grantPermissions(
+                XrEyeTrackingPermission.PERMISSION);
+        tracker.setActive(true);
+        tracker.setActive(false);
+        tracker.close();
+        controller.pause().stop();
+        controller.restart().start().resume();
+        Shadows.shadowOf(Looper.getMainLooper()).idle();
+        verify(session).configure(any());
+        verify(session, never()).getState();
     }
 
     @Test

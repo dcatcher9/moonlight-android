@@ -17,10 +17,22 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 public class XrStreamPresenterTransitionTest {
     @Test
-    public void onlyHostAiIsCostedAsAPackedEncodedFrame() {
+    public void decoderLimitsApplyToEncodedAxesAndKeepNonAdaptiveReconfirmation() {
+        int[] mono = {2560, 1080};
+        int[] envelope = {5120, 1080};
+        assertTrue(XrPresentationPolicy.decoderCanAdoptRaster(5120, 1080, envelope, mono));
+        assertFalse(XrPresentationPolicy.decoderCanAdoptRaster(5122, 1080, envelope, mono));
+        assertFalse(XrPresentationPolicy.decoderCanAdoptRaster(5120, 1082, envelope, mono));
+        assertFalse(XrPresentationPolicy.decoderCanAdoptRaster(2560, 1080, null, mono));
+        assertTrue(XrPresentationPolicy.decoderCanAdoptRaster(2560, 1080, new int[2], mono));
+        assertFalse(XrPresentationPolicy.decoderCanAdoptRaster(5120, 1080, new int[2], mono));
+    }
+
+    @Test
+    public void onlyHostAiFitsItsEyePairToTheCodecBeforeCostingBitrate() {
         for (PresentationMode mode : PresentationMode.values()) {
             assertEquals(mode.name(), mode == PresentationMode.HOST_SBS_AI,
-                    XrPresentationPolicy.usesPackedBitrateCost(mode));
+                    XrPresentationPolicy.usesCodecFittedBitrateCost(mode));
         }
     }
 

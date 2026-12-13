@@ -30,7 +30,10 @@ import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.shadows.ShadowMoonBridge;
 import com.limelight.ui.xrcontrols.GameStereoSourceState;
+import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
+import com.limelight.ui.xrcontrols.SessionSettingsModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
+import com.limelight.ui.xrcontrols.XrBitrateControl;
 import com.limelight.ui.xrcontrols.XrControlUiState;
 
 import org.junit.After;
@@ -47,6 +50,8 @@ import org.robolectric.util.ReflectionHelpers;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Method;
 import java.time.Duration;
+import java.util.Arrays;
+import java.util.EnumMap;
 
 /** Real presenter transactions with only the decoder and SceneCore device boundary mocked. */
 @RunWith(RobolectricTestRunner.class)
@@ -126,6 +131,7 @@ public final class XrGameStereoIntegrationTest {
         doNothing().when(game).updateDecoderStreamGeometry(anyInt(), anyInt(), anyInt());
         doNothing().when(game).updateDecoderSurfaceFrameRateCeiling(anyInt());
         doAnswer(call -> decoderDimensions).when(game).getDecoderOutputDimensions();
+        doReturn(new int[] {8192, 2160}).when(game).getDecoderAdaptiveEnvelope();
         doAnswer(call -> {
             boolean adopted = presenter.setHostSurfaceSize(call.getArgument(0),
                     call.getArgument(1), call.getArgument(2));
@@ -140,6 +146,55 @@ public final class XrGameStereoIntegrationTest {
     public void tearDown() {
         presenter.onDestroy();
         game.finish();
+    }
+
+    @Test
+    public void openGameBitrateLadderFollowsCommittedWireEvenDuringFlatFallback() {
+        // At H.264 1080p60, mono needs the 50 Mbps rung and two eyes need 100 Mbps.
+        prefs.videoFormat = PreferenceConfiguration.FormatOption.FORCE_H264;
+        EnumMap<PresentationMode, ModeStreamQualityModel> models =
+                ReflectionHelpers.getField(presenter, "modeStreamQualityModels");
+        ModeStreamQualityModel initial = models.get(PresentationMode.GAME_3D);
+        SessionSettingsModel.Key resolution = SessionSettingsModel.Key.RESOLUTION;
+        SessionSettingsModel.Key rate = SessionSettingsModel.Key.FRAME_RATE;
+        models.put(PresentationMode.GAME_3D, ModeStreamQualityModel.builder(
+                initial.appliedQuality, initial.pendingQuality, initial.liveQuality, true)
+                .put(resolution, initial.get(resolution))
+                .put(rate, initial.get(rate))
+                .put(SessionSettingsModel.Key.BITRATE, new SessionSettingsModel.Value(
+                        "100 Mbps", "100 Mbps", SessionSettingsModel.Source.GLOBAL, false,
+                        Arrays.asList(new SessionSettingsModel.Choice("50000", "50 Mbps"),
+                                new SessionSettingsModel.Choice("100000", "100 Mbps")), "100000"))
+                .build());
+        ReflectionHelpers.setField(modeOptionsPane(), "modeOptionsHost", new FrameLayout(game));
+        XrControlUiState ui = ReflectionHelpers.getField(presenter, "controlUiState");
+        ui.toggleModeOptions(PresentationMode.GAME_3D.name());
+        ((XrModeOptionsPane) modeOptionsPane()).renderModeOptions();
+        XrBitrateControl control = ReflectionHelpers.getField(modeOptionsPane(), "modeBitrateControl");
+        bootstrap();
+        ready(10, 1);
+        ack(MoonBridge.VIDEO_MODE_ACK_APPLIED, MoonBridge.SBS_MODE_GAME_SBS, 11, 3840, 1080);
+        assertEquals(0, (int) ReflectionHelpers.getField(control.getChildAt(0), "recommendedIndex"));
+        frame(3840, 1080);
+        assertEquals(1, (int) ReflectionHelpers.getField(control.getChildAt(0), "recommendedIndex"));
+        presenter.onGameSourceStatus(0, 0, 11, 2, 1920, 1080, 3840, 1080);
+        idle();
+        assertEquals(1, (int) ReflectionHelpers.getField(control.getChildAt(0), "recommendedIndex"));
+        assertEquals("100000", control.getSelectedChoiceId());
+        assertEquals(0, persistedQuality);
+    }
+
+    @Test
+    public void nonAdaptiveGameCanReconfirmMonoButNeverQueuesWidening() {
+        doReturn(new int[] {0, 0}).when(game).getDecoderAdaptiveEnvelope();
+        bootstrap();
+        ready(10, 1);
+        ready(10, 2);
+        assertTrue(source.hasWidenFailure());
+        assertEquals(1, ShadowMoonBridge.getSetVideoModeV2CallCount());
+        assertEquals(1, decoderGeneration);
+        assertEquals(0, resyncs);
+        assertEquals(SurfaceEntity.StereoMode.MONO, stereo);
     }
 
     @Test

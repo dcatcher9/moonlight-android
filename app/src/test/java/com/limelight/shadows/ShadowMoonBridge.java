@@ -9,6 +9,12 @@ import java.util.List;
 
 @Implements(value = com.limelight.nvstream.jni.MoonBridge.class, isInAndroidSdk = false)
 public class ShadowMoonBridge {
+    public static int decoderFps;
+
+    @Implementation public static void setVideoDecoderFrameRate(int fps) { decoderFps = fps; }
+    @Implementation public static long getVideoDecoderDroppedFrames() { return 0; }
+    @Implementation public static long getVideoFrameGaps() { return 0; }
+    @Implementation public static long getVideoFramesReceived() { return 0; }
 
     // Static initializer override to prevent System.loadLibrary
     @Implementation
@@ -152,6 +158,7 @@ public class ShadowMoonBridge {
 
     @Resetter
     public static void reset() {
+        decoderFps = 0;
         hostSbsTelemetryResults.clear();
         hostSbsTelemetryEnabledCalls.clear();
         setVideoModeV2CallCount = 0;

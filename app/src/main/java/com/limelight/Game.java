@@ -56,10 +56,12 @@ import android.annotation.SuppressLint;
 import android.annotation.TargetApi;
 import android.app.AlertDialog;
 import android.app.Service;
+import android.content.BroadcastReceiver;
 import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.ServiceConnection;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
@@ -96,6 +98,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 import android.widget.ImageButton;
 import androidx.appcompat.app.AppCompatActivity;
+import androidx.core.content.ContextCompat;
 import androidx.preference.PreferenceManager;
 
 import android.os.Looper;
@@ -160,6 +163,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     private ControllerHandler controllerHandler;
     private KeyboardTranslator keyboardTranslator;
+    private final HeldKeyboardKeys heldKeyboardKeys = new HeldKeyboardKeys();
+    private boolean keyboardInputFocused = true;
     private VirtualController virtualController;
 
     private KeyBoardController keyBoardController;
@@ -181,6 +186,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     private boolean streamContainerReleasedForReconnect;
     private boolean reconnectScheduled;
     private boolean streamActivityStarted;
+    private boolean streamActivityResumed;
     private boolean automaticReconnectCancelled;
     private boolean automaticReconnectScheduled;
     private boolean reconnectRecreationStarted;
@@ -280,11 +286,22 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             });
     // An automatic recovery step is waiting for the network or the headset to return.
     private boolean recoveryRestartHeld;
-    // Device sleep (headset removed) holds a pending recovery until onStart instead of ending it.
+    // Latch sleep before AndroidX stops the XR runtime. Pause need not be followed by stop.
     private boolean recoveryHeldForSleep;
-    // Sleep stopped this recovery attempt before it rendered; onStart schedules the next attempt.
+    // Sleep stopped this recovery attempt before it rendered; wake schedules the next attempt.
     private boolean recoveryAttemptInterruptedBySleep;
     private boolean recoveryAttemptRendered;
+    private CountDownLatch sleepTransition;
+    private final BroadcastReceiver screenReceiver = new BroadcastReceiver() {
+        @Override public void onReceive(Context context, Intent intent) {
+            if (!streamActivityStarted) return;
+            if (Intent.ACTION_SCREEN_OFF.equals(intent.getAction())) {
+                handleDeviceSleep();
+            } else if (Intent.ACTION_SCREEN_ON.equals(intent.getAction()) && streamActivityResumed) {
+                resumeRecoveryHeldForSleep();
+            }
+        }
+    };
 
     private int displayWidth;
     private int displayHeight;
@@ -603,8 +620,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 || isFinishing() || isDestroyed()) {
             return false;
         }
-        boolean waitForHeadset = recoveryHeldForSleep && !streamActivityStarted;
-        if (!streamNetwork.isNetworkLost() && !waitForHeadset) {
+        if (!streamNetwork.isNetworkLost() && !recoveryHeldForSleep) {
             return false;
         }
         if (!recoveryRestartHeld && streamNetwork.isNetworkLost()) {
@@ -703,17 +719,56 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         releaseHeldRecoveryRestart();
     }
 
-    /** Device sleep during an unfinished recovery holds it; ordinary backgrounding ends it. */
-    private boolean shouldHoldRecoveryForSleep() {
+    /**
+     * Stop the transport before an XR lifecycle observer can delay Game.onStop(). Screen-off
+     * and pause can arrive in either order. A dialog, loss of focus or stale broadcast while
+     * interactive must never disconnect the stream. A settings recreation owns its own stop.
+     */
+    private void handleDeviceSleep() {
         if (isFinishing() || isDestroyed() || automaticReconnectCancelled || quitOnStop
-                || reconnectRecreationStarted || displayedFailureDialog) {
-            return false;
+                || reconnectRecreationStarted || displayedFailureDialog || recoveryHeldForSleep
+                || (reconnectScheduled && !automaticReconnectScheduled) || isDeviceInteractive()) {
+            return;
         }
-        boolean recoveryPending = reconnectScheduled
-                ? automaticReconnectScheduled
-                : getIntent().hasExtra(TransportReconnectPolicy.EXTRA_ATTEMPT)
-                        && !recoveryAttemptRendered;
-        return recoveryPending && !isDeviceInteractive();
+        if (BuildConfig.DEBUG) {
+            watchSleepTransition();
+        }
+        if (automaticReconnectScheduled || (getIntent().hasExtra(TransportReconnectPolicy.EXTRA_ATTEMPT)
+                && !recoveryAttemptRendered)) {
+            holdRecoveryForSleep();
+            return;
+        }
+        LimeLog.info("XR: headset asleep, stopping the stream before Activity stop");
+        attemptedConnection = true;
+        cancelAutomaticReconnect();
+        stopConnection();
+        // A quick wake can skip onStop entirely. Never resume a stopped decoder in this Game.
+        finish();
+    }
+
+    // Android's stop timeout records no stack. Sample once from outside the main looper if
+    // the XR transition stalls again. No polling or persistent worker during playback.
+    private void watchSleepTransition() {
+        if (sleepTransition != null) return;
+        CountDownLatch completed = sleepTransition = new CountDownLatch(1);
+        Thread main = Looper.getMainLooper().getThread();
+        new Thread(() -> {
+            try {
+                if (!completed.await(3, TimeUnit.SECONDS)) {
+                    LimeLog.warning("XR: sleep transition still pending after 3 s, main thread "
+                            + Arrays.toString(main.getStackTrace()));
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, "XR sleep diagnostic").start();
+    }
+
+    private void completeSleepTransition() {
+        if (sleepTransition != null) {
+            sleepTransition.countDown();
+            sleepTransition = null;
+        }
     }
 
     boolean isDeviceInteractive() {
@@ -735,10 +790,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     private void resumeRecoveryHeldForSleep() {
-        if (!recoveryHeldForSleep) {
+        if (!recoveryHeldForSleep || !streamActivityStarted || isFinishing() || isDestroyed()
+                || !isDeviceInteractive()) {
             return;
         }
         recoveryHeldForSleep = false;
+        completeSleepTransition();
         LimeLog.info("XR: headset is back on; continuing the interrupted stream recovery");
         if (!recoveryAttemptInterruptedBySleep) {
             releaseHeldRecoveryRestart();
@@ -1074,8 +1131,10 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         if (streamContainer != null) {
             decoderRenderer.setDecodedSourceIdentityTracker(
                     streamContainer.getDecodedSourceIdentityTracker());
+            decoderRenderer.setClientSbsOutputMatcher(streamContainer::isClientSbsDecoderSurface);
         }
         decoderRenderer.setFirstFrameRenderedListener(() -> runOnUiThread(() -> {
+            if (!isConnectionUiActive() || reconnectScheduled) return;
             acknowledgeTransportRecoveryFrame();
             if (streamContainer != null && streamContainer.getXrPresenter() != null) {
                 XrStreamPresenter presenter = streamContainer.getXrPresenter();
@@ -1206,7 +1265,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 httpsPort, uniqueId, config,
                 PlatformBinding.getCryptoProvider(this), serverCert);
         controllerHandler = new ControllerHandler(this, conn, this, prefConfig);
-        keyboardTranslator = new KeyboardTranslator();
+        keyboardTranslator = new KeyboardTranslator(this::onKeyboardDeviceRemoved);
 
         InputManager inputManager = (InputManager) getSystemService(Context.INPUT_SERVICE);
         inputManager.registerInputDeviceListener(keyboardTranslator, null);
@@ -1652,7 +1711,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     public void onWindowFocusChanged(boolean hasFocus) {
         super.onWindowFocusChanged(hasFocus);
 
+        keyboardInputFocused = hasFocus;
         if (!hasFocus) {
+            releaseHeldKeyboardKeys();
             // Close the Game-side gate before asking the capture source to stop.
             // A callback already queued on another thread is then rejected under
             // the same lock which protects state updates and wire sends.
@@ -1675,11 +1736,6 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 audioRenderer.reacquireAudioFocus();
             }
         }
-
-        // We can't guarantee the state of modifiers keys which may have
-        // lifted while focus was not on us. Clear the modifier state.
-        this.modifierFlags = 0;
-
     }
 
     private boolean isRefreshRateEqualMatch(float refreshRate) {
@@ -1891,6 +1947,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     protected void onDestroy() {
+        completeSleepTransition();
         cancelAutomaticReconnect();
         streamNetwork.unregister();
         // Drop the display callback before teardown: it dereferences streamContainer.
@@ -1949,6 +2006,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     @Override
     protected void onPause() {
+        streamActivityResumed = false;
+        handleDeviceSleep();
         if (isFinishing()) {
             // Stop any further input device notifications before we lose focus (and pointer capture)
             if (controllerHandler != null) {
@@ -1966,6 +2025,10 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     protected void onStart() {
         super.onStart();
         streamActivityStarted = true;
+        IntentFilter screenEvents = new IntentFilter(Intent.ACTION_SCREEN_OFF);
+        screenEvents.addAction(Intent.ACTION_SCREEN_ON);
+        ContextCompat.registerReceiver(this, screenReceiver, screenEvents,
+                ContextCompat.RECEIVER_NOT_EXPORTED);
         if (streamContainer != null && streamContainer.getXrPresenter() != null) {
             streamContainer.getXrPresenter().onHostActivityStarted();
         }
@@ -1973,16 +2036,24 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        streamActivityResumed = true;
+        resumeRecoveryHeldForSleep();
+    }
+
+    @Override
     protected void onStop() {
+        handleDeviceSleep();
         streamActivityStarted = false;
+        unregisterReceiver(screenReceiver);
         // Removing the headset sleeps the device mid-recovery; keep this Activity so the
         // recovery continues when it is worn again instead of dropping to the library.
-        boolean holdForSleep = shouldHoldRecoveryForSleep();
-        if (holdForSleep) {
-            holdRecoveryForSleep();
-        } else {
+        boolean holdForSleep = recoveryHeldForSleep && !isFinishing();
+        if (!holdForSleep) {
             cancelAutomaticReconnect();
         }
+        LimeLog.info("XR: Game.onStop entered, holding recovery=" + holdForSleep);
         if (streamContainer != null && streamContainer.getXrPresenter() != null) {
             streamContainer.getXrPresenter().onHostActivityStopped();
         }
@@ -2002,6 +2073,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             keyBoardLayoutController.hide();
         }
 
+        completeSleepTransition();
         if (holdForSleep) {
             return;
         }
@@ -2030,7 +2102,29 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         finish();
     }
 
+    boolean acceptsKeyboardInput() {
+        return connected && keyboardInputFocused;
+    }
+
+    private void resetKeyboardShortcut() {
+        modifierFlags = 0;
+        specialKeyCode = KeyEvent.KEYCODE_UNKNOWN;
+        waitingForAllModifiersUp = false;
+    }
+
+    private void releaseHeldKeyboardKeys() {
+        View decor = getWindow() != null ? getWindow().peekDecorView() : null;
+        if (decor != null) decor.removeCallbacks(toggleGrab);
+        heldKeyboardKeys.releaseAll(conn);
+        resetKeyboardShortcut();
+    }
+
+    private void onKeyboardDeviceRemoved(int device) {
+        if (heldKeyboardKeys.releaseDevice(conn, device)) resetKeyboardShortcut();
+    }
+
     private void setInputGrabState(boolean grab) {
+        if (!grab) releaseHeldKeyboardKeys();
         if (inputCaptureProvider == null) {
             if (!grab) {
                 releaseHeldPhysicalMouseButtons();
@@ -2255,6 +2349,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         // Try the keyboard handler if it wasn't handled as a game controller
         if (!handled) {
+            if (!acceptsKeyboardInput()) return false;
             // Let this method take duplicate key down events
             if (handleSpecialKeys(event.getKeyCode(), true)) {
                 return true;
@@ -2290,7 +2385,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 return true;
             }
 
-            conn.sendKeyboardInput(translated, KeyboardPacket.KEY_DOWN, getModifierState(event),
+            heldKeyboardKeys.press(conn, event, translated, getModifierState(event),
                     keyboardTranslator.hasNormalizedMapping(event.getKeyCode(), deviceId) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
         }
 
@@ -2335,7 +2430,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         // Try the keyboard handler if it wasn't handled as a game controller
         if (!handled) {
-            if (handleSpecialKeys(event.getKeyCode(), false)) {
+            if (!acceptsKeyboardInput()) return false;
+            boolean special = handleSpecialKeys(event.getKeyCode(), false);
+            if (heldKeyboardKeys.release(conn, event, getModifierState(event)) || special) {
                 return true;
             }
 
@@ -2344,16 +2441,14 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 return false;
             }
 
-            short translated = keyboardTranslator.translate(event.getKeyCode(), event.getScanCode(), deviceId);
-            if (translated == 0) {
+            // A late UP after focus loss or device removal has already been released.
+            if (keyboardTranslator.translate(event.getKeyCode(), event.getScanCode(), deviceId) == 0) {
                 // If we sent this event as UTF-8 on key down, also report that it was handled
                 // when we get the key up event for it.
                 int unicodeChar = event.getUnicodeChar();
                 return (unicodeChar & KeyCharacterMap.COMBINING_ACCENT) == 0 && (unicodeChar & KeyCharacterMap.COMBINING_ACCENT_MASK) != 0;
             }
 
-            conn.sendKeyboardInput(translated, KeyboardPacket.KEY_UP, getModifierState(event),
-                    keyboardTranslator.hasNormalizedMapping(event.getKeyCode(), deviceId) ? 0 : MoonBridge.SS_KBE_FLAG_NON_NORMALIZED);
         }
 
         return true;
@@ -3099,6 +3194,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             getIntent().putExtra(EXTRA_LAUNCH_REQUEST, HostSessionLaunchRequest.resume(
                     readAppId(getIntent()), getIntent().getStringExtra(EXTRA_APP_UUID),
                     hostSessionIdSupported, hostSessionId));
+            // The HTTP worker publishes ownership even when stopped mid-launch. Its late result
+            // must not reactivate controls or initiate a settings restart during sleep.
+            if (!isConnectionUiActive() || reconnectScheduled) return;
             XrStreamPresenter presenter = presenterOrNull();
             if (presenter != null) {
                 presenter.setHostControlExtensionsSupported(hostSessionIdSupported);
@@ -3110,6 +3208,35 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 return;
             }
             refreshXrSessionSettingsModels();
+        });
+    }
+
+    @Override
+    public void hostSessionUnavailable(boolean ended) {
+        runOnUiThread(() -> {
+            if (!connecting || displayedFailureDialog || isFinishing() || isDestroyed()) return;
+            displayedFailureDialog = true;
+            if (spinner != null) {
+                spinner.dismiss();
+                spinner = null;
+            }
+            cancelAutomaticReconnect();
+            stopConnection();
+            int message = ended ? R.string.xr_session_ended : R.string.xr_session_replaced;
+            // Do not replay Start/Replace or leave an expired automatic Resume on a blank panel.
+            if (getIntent().getBooleanExtra(TransportReconnectPolicy.EXTRA_APP_RECONNECT, false)
+                    || getIntent().hasExtra(TransportReconnectPolicy.EXTRA_ATTEMPT)) {
+                LimeLog.info("XR: requested session " + (ended ? "ended" : "changed")
+                        + ", leaving recovery");
+                if (streamActivityStarted && isDeviceInteractive()) {
+                    Toast.makeText(getApplicationContext(), message, Toast.LENGTH_LONG).show();
+                    startActivity(createLibraryIntent(this, getIntent()));
+                }
+                finish();
+            } else {
+                Dialog.displayDialog(this, getString(R.string.conn_error_title),
+                        getString(message), true);
+            }
         });
     }
 
@@ -3139,6 +3266,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
             return;
         }
 
+        releaseHeldKeyboardKeys();
+        releaseHeldPhysicalMouseButtons();
         // Unsubscribe while moonlight-common's control transport is still alive. Its mutexes
         // are destroyed by conn.stop(), so deferred StreamContainer.onDestroy() cleanup must
         // remain local-only.
@@ -3851,6 +3980,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
     /** Adopts a live video-mode change in the decoder's replayed geometry. Main thread. */
     public void updateDecoderStreamGeometry(int width, int height, int fps) {
+        if (conn != null) {
+            conn.updateVideoDecoderFrameRate(fps);
+        }
         if (decoderRenderer != null) {
             decoderRenderer.updateStreamGeometry(width, height, fps);
         }
@@ -3882,6 +4014,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
     /** Current visible decoder output size as {@code {width, height}}, or null when unavailable. */
     public int[] getDecoderOutputDimensions() {
         return decoderRenderer != null ? decoderRenderer.getCurrentOutputDimensions() : null;
+    }
+
+    /** Configured decoder limits. Zero axes mean only the current raster is safe. */
+    public int[] getDecoderAdaptiveEnvelope() {
+        return decoderRenderer == null ? null : new int[] {
+                decoderRenderer.getConfiguredAdaptiveMaxWidth(),
+                decoderRenderer.getConfiguredAdaptiveMaxHeight()};
     }
 
     public int beginDecoderPresentationModeTransition() {

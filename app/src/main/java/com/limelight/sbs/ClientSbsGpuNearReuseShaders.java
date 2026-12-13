@@ -208,8 +208,8 @@ final class ClientSbsGpuNearReuseShaders {
                         + ClientSbsNearIdenticalPolicy.REASON_EVIDENCE_INVALID + "u;",
                 // (admitted, medium, strong, invalid) totals across each lane's tile stripe.
                 "shared uvec4 evidenceTotals[64];",
-                // Keep malformed evidence distinct from a valid local strong-change veto.
-                "shared uvec2 rejectionTotals[64];",
+                // Malformed evidence, local vetoes, excess strong changes, supporting tiles.
+                "shared uvec4 rejectionTotals[64];",
                 LESS_THAN_64,
                 "uint ownerRejectionReason() {",
                 NEAR_OWNER_INVALID_CONDITION,
@@ -225,7 +225,7 @@ final class ClientSbsGpuNearReuseShaders {
                 "    memoryBarrierBuffer();",
                 "    barrier();",
                 "    uvec4 totals = uvec4(0u);",
-                "    uvec2 rejections = uvec2(0u);",
+                "    uvec4 rejections = uvec4(0u);",
                 "    if (uNearIdenticalCandidate != 0) {",
                 "        for (uint tileIndex = lane; tileIndex < GRID_TILE_COUNT; tileIndex += 64u) {",
                 "            uvec2 tile = uvec2(tileIndex % GRID_WIDTH, tileIndex / GRID_WIDTH);",
@@ -241,9 +241,11 @@ final class ClientSbsGpuNearReuseShaders {
                 "                    || medium > admitted || strong > medium || nonfinite != 0u;",
                 "            bool localStrongVeto = admitted >= 64u",
                 "                    && strong * 4u > admitted * 3u;",
+                // Discount up to four scattered strong texels in each supported tile.
+                "            uint excess = admitted >= 64u ? strong - min(strong, 4u) : 0u;",
                 "            totals += uvec4(admitted, medium, strong, nonfinite);",
-                "            rejections += uvec2(malformed ? 1u : 0u,",
-                "                    localStrongVeto ? 1u : 0u);",
+                "            rejections += uvec4(malformed ? 1u : 0u,",
+                "                    localStrongVeto ? 1u : 0u, excess, excess > 0u ? 1u : 0u);",
                 "        }",
                 "    } else {",
                 // A non-candidate dispatch authenticates INFER but consumes no evidence and the
@@ -262,12 +264,17 @@ final class ClientSbsGpuNearReuseShaders {
                 "    }",
                 "    if (lane == 0u) {",
                 "        uvec4 evidence = evidenceTotals[0];",
-                "        uvec2 rejected = rejectionTotals[0];",
+                "        uvec4 rejected = rejectionTotals[0];",
                 "        bool complete = evidence.x == EXPECTED_TEXELS",
                 "                && evidence.w == 0u && rejected.x == 0u;",
                 // Inclusive host bounds: medium <= 10%, strong <= 2.5%.
                 "        bool mediumQuiet = evidence.y * 10u <= evidence.x;",
                 "        bool strongQuiet = evidence.z * 40u <= evidence.x;",
+                // A thin high-contrast object can miss both the global and single-tile
+                // limits. Apply Apollo's contrast ratio only beyond two 8x8 cursor footprints
+                // and at least three contributing tiles. Medium includes strong changes.
+                "        bool highContrast = rejected.w >= 3u && rejected.z > 128u",
+                "                && rejected.z * 4u > evidence.y + 64u;",
                 "        uint reason = REASON_NOT_CANDIDATE;",
                 "        if (uNearIdenticalCandidate != 0) {",
                 "            reason = ownerRejectionReason();",
@@ -276,6 +283,7 @@ final class ClientSbsGpuNearReuseShaders {
                 "                else if (rejected.y != 0u) reason = REASON_CONTENT_LOCAL;",
                 "                else if (!strongQuiet) reason = REASON_CONTENT_STRONG;",
                 "                else if (!mediumQuiet) reason = REASON_CONTENT_MEDIUM;",
+                "                else if (highContrast) reason = REASON_CONTENT_STRONG;",
                 "            }",
                 "        }",
                 "        uint decision = reason == REASON_REUSE",

@@ -18,6 +18,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BooleanSupplier;
 import java.util.function.IntConsumer;
+import java.util.function.Predicate;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -159,6 +160,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     // Only the visible Stats panel needs expensive per-frame timing; normal streaming must not
     // pay for timestamp maps or their cross-thread lock contention.
     private volatile boolean performanceTelemetryEnabled;
+    private final VideoDeliveryStats videoDeliveryStats = new VideoDeliveryStats();
     // Decode latency tracking: map PTS(us) -> enqueue time (ns)
     private final LongSparseArray<Long> enqueueNsByPtsUs = new LongSparseArray<>();
 
@@ -374,6 +376,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private boolean invertResolution;
     private int videoFormat;
     private volatile Surface renderTarget;
+    private volatile Predicate<Surface> clientSbsOutputMatcher;
     private volatile boolean stopping;
     private final AtomicBoolean stopPrepared = new AtomicBoolean();
     private CrashListener crashListener;
@@ -457,6 +460,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         final long presentationTimeUs;
         /** Even pacing only: the System.nanoTime() at which to release the buffer. */
         long releaseTimeNs;
+        boolean catchUpFrame;
 
         DecodedOutputBuffer(int index, long presentationTimeUs) {
             this(index, presentationTimeUs, 0L);
@@ -489,6 +493,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private HostTimestampFramePacer frameTimingPacer;
     private long frameTimingReportedAtNs;
     private int evenPacingSuperseded;
+    private int evenPacingBurstReplaced;
     private long evenPacingMaxReleaseLagNs;
     private long evenPacingMaxCommitNs;
     // The worst release says little about the usual one: the report also carries their average
@@ -567,6 +572,11 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
     private final StreamFrameRateState streamFrameRateState = new StreamFrameRateState();
 
+    /** Tests the actual bound Surface on the output thread without consulting pending UI intent. */
+    public void setClientSbsOutputMatcher(Predicate<Surface> matcher) {
+        clientSbsOutputMatcher = matcher;
+    }
+
     /**
      * Sets the initial output surface before MediaCodec is configured.
      * Ordinary live XR handoffs must use {@link #setOutputSurfaceAsync}; the synchronous method is
@@ -618,6 +628,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
             // Samples captured under the old state must not leak into a later visible window.
             enqueueNsByPtsUs.clear();
+            videoDeliveryStats.reset();
             if (enabled) {
                 restartPerformanceTelemetryWindow(
                         activeWindowVideoStats, globalVideoStats,
@@ -1894,17 +1905,22 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
     /** Runs only under modeTransitionStateLock and DecoderModeTransitionGate's output monitor. */
     private void commitPendingOutputBufferForRender() {
+        // Smoothness and FPS cap request time zero for SurfaceFlinger. An offscreen
+        // SurfaceTexture needs MediaCodec's PTS instead, so repeated frames can be attributed.
+        Predicate<Surface> matcher = clientSbsOutputMatcher;
+        boolean useTimestamp = pendingOutputCommitUsesTimestamp &&
+                (pendingOutputCommitRenderTimestampNs != 0L || matcher == null || !matcher.test(renderTarget));
         DecodedSourceIdentityTracker tracker = decodedSourceIdentityTracker;
         if (tracker != null && !stopping) {
             // Publish first: SurfaceTexture may latch before releaseOutputBuffer returns.
             tracker.recordOutput(pendingOutputCommitPresentationTimeUs,
                     sourceIdentitySurfaceTimestampNs(
                             pendingOutputCommitPresentationTimeUs,
-                            pendingOutputCommitUsesTimestamp,
+                            useTimestamp,
                             pendingOutputCommitRenderTimestampNs));
         }
         try {
-            if (pendingOutputCommitUsesTimestamp) {
+            if (useTimestamp) {
                 videoDecoder.releaseOutputBuffer(
                         pendingOutputCommitBufferIndex, pendingOutputCommitRenderTimestampNs);
             } else {
@@ -2415,6 +2431,40 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         return defaultTimeoutUs;
     }
 
+    // Only decoded pictures can be superseded. Keep the pending slot's deadline: giving each
+    // late arrival its own spacing would replay the burst, while moving the deadline on each
+    // arrival could starve the display. The release path rechecks the gate before rendering.
+    void queueEvenPacedOutput(int index, long ptsUs, long releaseNs, long readyNs) {
+        DecoderModeTransitionGate.OutputDecision decision = evaluatePresentationTransitionOutput(ptsUs);
+        if (decision == DecoderModeTransitionGate.OutputDecision.DROP) {
+            videoDecoder.releaseOutputBuffer(index, false);
+            return;
+        }
+        boolean catchUp = frameTimingPacer.catchingUp()
+                && decision == DecoderModeTransitionGate.OutputDecision.ACCEPT;
+        DecodedOutputBuffer head = catchUp ? outputBufferQueue.peek() : null;
+        long slotNs;
+        if (head != null && head.catchUpFrame && ptsUs > head.presentationTimeUs
+                && outputBufferQueue.size() == 1) {
+            outputBufferQueue.remove();
+            videoDecoder.releaseOutputBuffer(head.index, false);
+            evenPacingSuperseded++;
+            evenPacingBurstReplaced++;
+            slotNs = Math.max(head.releaseTimeNs, releaseNs);
+        } else {
+            if (outputBufferQueue.size() >= EVEN_PACING_QUEUE_LIMIT) {
+                DecodedOutputBuffer oldest = outputBufferQueue.poll();
+                if (oldest != null) {
+                    renderEvenPacedOutput(oldest);
+                }
+            }
+            slotNs = frameTimingPacer.spacedReleaseNs(releaseNs, readyNs);
+        }
+        DecodedOutputBuffer output = new DecodedOutputBuffer(index, ptsUs, slotNs);
+        output.catchUpFrame = catchUp;
+        outputBufferQueue.add(output);
+    }
+
     private void renderEvenPacedOutput(DecodedOutputBuffer output) {
         DecoderModeTransitionGate.OutputDecision outputDecision =
                 commitOutputBufferForRender(output.index, output.presentationTimeUs);
@@ -2433,7 +2483,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
     private long recordFrameTiming(long presentationTimeUs, long readyNs) {
         long hostFrameTimeMs = hostFrameTimes.take(presentationTimeUs);
         return hostFrameTimeMs == HostFrameTimeRing.UNKNOWN
-                ? readyNs : frameTimingPacer.releaseTimeNs(hostFrameTimeMs, readyNs);
+                ? frameTimingPacer.untimedFrame(readyNs)
+                : frameTimingPacer.releaseTimeNs(hostFrameTimeMs, readyNs);
     }
 
     private void reportFrameTiming(long nowNs) {
@@ -2445,6 +2496,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         if (report != null) {
             LimeLog.info("Frame timing [" + describeOutputPacing(prefs.framePacing) + "]: " + report
                     + " superseded=" + evenPacingSuperseded
+                    + " burst_replaced=" + evenPacingBurstReplaced
                     + " release_lag_us_avg/max="
                     + (evenPacingReleases > 0
                             ? evenPacingReleaseLagSumNs / evenPacingReleases / 1000L : 0L)
@@ -2454,6 +2506,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                     + " commit_us_max=" + evenPacingMaxCommitNs / 1000L);
         }
         evenPacingSuperseded = 0;
+        evenPacingBurstReplaced = 0;
         evenPacingMaxReleaseLagNs = 0L;
         evenPacingMaxCommitNs = 0L;
         evenPacingReleaseLagSumNs = 0L;
@@ -2469,6 +2522,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
         if (evenQueue != null) {
             for (DecodedOutputBuffer output : evenQueue) {
                 output.releaseTimeNs = pacer.spacedReleaseNs(nowNs, nowNs);
+                output.catchUpFrame = false;
             }
         }
         return pacer;
@@ -2518,23 +2572,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                             reportFrameTiming(readyNs);
 
                             if (evenPacing) {
-                                // Held until its host time plus the pacer's delay; the loop's next
-                                // pass releases it. The transition gate sees it at both ends, as
-                                // it does a frame that waits in the balanced queue.
-                                if (evaluatePresentationTransitionOutput(presentationTimeUs)
-                                        == DecoderModeTransitionGate.OutputDecision.DROP) {
-                                    videoDecoder.releaseOutputBuffer(lastIndex, false);
-                                    continue;
-                                }
-                                if (outputBufferQueue.size() >= EVEN_PACING_QUEUE_LIMIT) {
-                                    DecodedOutputBuffer oldestOutputBuffer = outputBufferQueue.poll();
-                                    if (oldestOutputBuffer != null) {
-                                        renderEvenPacedOutput(oldestOutputBuffer);
-                                    }
-                                }
-                                outputBufferQueue.add(new DecodedOutputBuffer(
-                                        lastIndex, presentationTimeUs,
-                                        frameTimingPacer.spacedReleaseNs(releaseTimeNs, readyNs)));
+                                queueEvenPacedOutput(lastIndex, presentationTimeUs, releaseTimeNs, readyNs);
                             }
                             // Direct pacing modes keep only the newest output already waiting.
                             else if (prefs.framePacing != PreferenceConfiguration.FRAME_PACING_BALANCED) {
@@ -3042,6 +3080,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
 
         long statsNowMs = SystemClock.uptimeMillis();
         VideoStats completedWindowVideoStats = null;
+        VideoDeliveryStats.Sample delivery;
         boolean collectPerformance;
         synchronized (videoStatsLock) {
             collectPerformance = performanceTelemetryEnabled;
@@ -3067,6 +3106,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                     pruneStaleDecodeTimestampsLocked(System.nanoTime());
                 }
             }
+            delivery = collectPerformance
+                    ? videoDeliveryStats.sample(completedWindowVideoStats != null, statsNowMs) : null;
         }
 
         // Reset CSD data for each IDR frame
@@ -3105,10 +3146,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                         statsNowMs - completedWindowVideoStats.measurementStartTimestamp);
                 float activeSeconds = activeElapsedMs > 0
                         ? activeElapsedMs / 1000.0f : Float.NaN;
-                float activeStreamSequenceFps = Float.isFinite(activeSeconds)
-                        ? completedWindowVideoStats.totalFrames / activeSeconds : Float.NaN;
-                float activeReceivedFps = Float.isFinite(activeSeconds)
-                        ? completedWindowVideoStats.totalFramesReceived / activeSeconds : Float.NaN;
+                float activeStreamSequenceFps = delivery != null ? delivery.sequenceFps : Float.NaN;
+                float activeReceivedFps = delivery != null ? delivery.receivedFps : Float.NaN;
                 float activeDecoderOutputFps = Float.isFinite(activeSeconds)
                         ? completedWindowVideoStats.totalFramesDecoded / activeSeconds : Float.NaN;
                 float activeDecoderReleaseFps = Float.isFinite(activeSeconds)
@@ -3129,10 +3168,6 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                 float activeDecoderQueueMaxMs =
                         completedWindowVideoStats.decoderQueueLatencySamples > 0
                                 ? completedWindowVideoStats.maxDecoderQueueTimeMs : Float.NaN;
-                float activeNetworkLossPercent = completedWindowVideoStats.totalFrames > 0
-                        ? (float) completedWindowVideoStats.framesLost
-                        / completedWindowVideoStats.totalFrames * 100.0f
-                        : Float.NaN;
                 float hostProcessingAverageMs = Float.NaN;
                 float hostProcessingMaxMs = Float.NaN;
                 if (completedWindowVideoStats.framesWithHostProcessingLatency > 0) {
@@ -3157,7 +3192,8 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
                         completedWindowVideoStats.getDecoderQueueP95Ms(),
                         activeDecoderQueueMaxMs,
                         completedWindowVideoStats.maxPendingDecoderFrames,
-                        activeNetworkLossPercent,
+                        delivery != null ? delivery.transportGapPercent : Float.NaN,
+                        delivery != null ? delivery.decoderDrops : -1L,
                         bandwidthMbps,
                         estimatedRttMs,
                         hostProcessingAverageMs,
@@ -3603,7 +3639,7 @@ public class MediaCodecDecoderRenderer extends VideoDecoderRenderer implements C
             str += "Frames in-out: "+renderer.numFramesIn+", "+renderer.numFramesOut+DELIMITER;
             str += "Total frames received: "+renderer.globalVideoStats.totalFramesReceived+DELIMITER;
             str += "Total frames rendered: "+renderer.globalVideoStats.totalFramesRendered+DELIMITER;
-            str += "Frame losses: "+renderer.globalVideoStats.framesLost+" in "+renderer.globalVideoStats.frameLossEvents+" loss events"+DELIMITER;
+            str += "Decoder input sequence gaps: "+renderer.globalVideoStats.framesLost+" in "+renderer.globalVideoStats.frameLossEvents+" events"+DELIMITER;
             str += "Average frame decode-pipeline latency: "
                     + renderer.getAverageFrameDecodePipelineLatency() + "ms" + DELIMITER;
             str += "Average hardware decoder latency: "+renderer.getAverageDecoderLatency()+"ms"+DELIMITER;

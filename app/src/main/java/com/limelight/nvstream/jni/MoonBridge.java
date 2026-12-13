@@ -557,6 +557,13 @@ public class MoonBridge {
 
     public static native int getPendingVideoFrames();
 
+    public static native void setVideoDecoderFrameRate(int fps);
+
+    // Unsigned 32-bit cumulative counters, reset at native stream initialization.
+    public static native long getVideoDecoderDroppedFrames();
+    public static native long getVideoFrameGaps();
+    public static native long getVideoFramesReceived();
+
     public static native int testClientConnectivity(String testServerHostName, int referencePort, int testFlags);
 
     public static native int getPortFlagsFromStage(int stage);
