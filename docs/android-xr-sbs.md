@@ -203,7 +203,7 @@ launch/resume. Every new connection still requires fresh host confirmation befor
 
 **3D strength** is one pad in Host AI 3D, Game 3D and Client AI 3D. Moving right increases
 depth from 1.5 to 3.5 in steps of 0.05. Moving up increases normalized zero adjustment from
-−0.20 to +0.40 in steps of 0.01, bringing the scene closer. Each mode saves both values per
+−0.20 to +0.80 in steps of 0.01, bringing the scene closer. Each mode saves both values per
 app and paired PC shortly after the gesture, with no Apply or reconnect. Existing depth
 values survive the upgrade. Default restores (2.00, 0.00). 2D and Movie 3D have no pad.
 

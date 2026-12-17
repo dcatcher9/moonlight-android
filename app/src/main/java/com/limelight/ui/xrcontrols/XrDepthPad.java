@@ -131,8 +131,8 @@ public final class XrDepthPad extends LinearLayout {
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), base = getHeight() * .90f;
             // Keep both endpoints clear of the left edge and the viewer label at maximum depth.
-            float plane = .52f * w;
-            float span = .12f * w * StereoStrength.fromStep(xStep);
+            float plane = .46f * w;
+            float span = .10f * w * StereoStrength.fromStep(xStep);
             float subject = plane + span * (.2f + yStep / 100f);
             float far = subject - span;
             paint.setColor(getContext().getColor(R.color.xr_border));
@@ -231,7 +231,7 @@ public final class XrDepthPad extends LinearLayout {
             canvas.drawRoundRect(0, 0, w, h, radius, radius, paint);
             paint.setColor(getContext().getColor(R.color.xr_border));
             paint.setStrokeCap(Paint.Cap.ROUND);
-            paint.setStrokeWidth(Math.min(dp(2), (x(1) - x(0)) * .4f));
+            paint.setStrokeWidth(Math.min(dp(2), Math.min(x(1) - x(0), y(0) - y(1)) * .4f));
             canvas.drawPoints(grid, paint);
             paint.setStrokeCap(Paint.Cap.BUTT);
             paint.setColor(getContext().getColor(R.color.xr_accent_deep));

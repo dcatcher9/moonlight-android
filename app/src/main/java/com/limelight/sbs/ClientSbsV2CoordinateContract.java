@@ -13,7 +13,7 @@ public final class ClientSbsV2CoordinateContract {
     public static final float MIN_POP_STRENGTH = 1.5f;
     public static final float MAX_POP_STRENGTH = 3.5f;
     public static final int MIN_ZERO_HUNDREDTHS = -20;
-    public static final int MAX_ZERO_HUNDREDTHS = 40;
+    public static final int MAX_ZERO_HUNDREDTHS = 80;
     public static final float PARALLAX_PER_POP = 0.00375f;
     public static final float CONTAINER_LIMIT = 0.04f;
     public static final float COLLAPSE_ABS_EPSILON = 1.0e-6f;

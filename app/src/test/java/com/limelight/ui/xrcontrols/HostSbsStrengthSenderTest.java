@@ -72,10 +72,10 @@ public class HostSbsStrengthSenderTest {
         assertEquals(1, sent.size());
         scheduler.advance(1);
         assertEquals(Arrays.asList(-20, 15), zeroSteps);
-        sender.onStrengthChanged(3.5f, .40f);
+        sender.onStrengthChanged(3.5f, .80f);
         scheduler.advance(33);
         assertEquals(java.util.Arrays.asList(2f, 2f, 3.5f), sent);
-        assertEquals(java.util.Arrays.asList(-20, 15, 40), zeroSteps);
+        assertEquals(java.util.Arrays.asList(-20, 15, 80), zeroSteps);
     }
 
     @Test

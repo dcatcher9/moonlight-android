@@ -87,23 +87,23 @@ public class XrDepthPadTest {
 
     @Test public void gridMatchesEachSelectableStepAndDragCanTravelBetweenDots() {
         float[] grid = ReflectionHelpers.getField(pad, "grid");
-        assertEquals(41 * 61 * 2, grid.length);
+        assertEquals(41 * 101 * 2, grid.length);
         touch(MotionEvent.ACTION_DOWN, 0, 1);
-        for (int i = 0; i <= 60; i++) {
-            int col = Math.round(i * 40f / 60);
-            int index = 2 * (col * 61 + i);
+        for (int i = 0; i <= 100; i++) {
+            int col = Math.round(i * 40f / 100);
+            int index = 2 * (col * 101 + i);
             touch(MotionEvent.ACTION_MOVE, grid[index] / pad.getWidth(), grid[index + 1] / pad.getHeight());
             assertEquals(StereoStrength.fromStep(col), depth, 0f);
             assertEquals((i - 20) / 100f, zero, 0f);
         }
         int last = grid.length - 2;
-        float between = grid[last] - .3f * (grid[last] - grid[last - 2 * 61]);
+        float between = grid[last] - .3f * (grid[last] - grid[last - 2 * 101]);
         touch(MotionEvent.ACTION_MOVE, between / pad.getWidth(), grid[last + 1] / pad.getHeight());
         assertEquals(between, (float) ReflectionHelpers.getField(pad, "dragX"), .001f);
         touch(MotionEvent.ACTION_UP, between / pad.getWidth(), grid[last + 1] / pad.getHeight());
-        assertEquals(61, changes);
+        assertEquals(101, changes);
         assertEquals(3.5f, depth, 0f);
-        assertEquals(.4f, zero, 0f);
+        assertEquals(.8f, zero, 0f);
     }
 
     @Test public void cornersDiagonalClampingAndReset() {
@@ -113,7 +113,7 @@ public class XrDepthPadTest {
         assertEquals(-.2f, zero, 0);
         touch(MotionEvent.ACTION_MOVE, 1.1f, -.1f);
         assertEquals(3.5f, depth, 0);
-        assertEquals(.4f, zero, 0);
+        assertEquals(.8f, zero, 0);
         touch(MotionEvent.ACTION_UP, 1, 0);
         assertEquals(2, changes);
         reset.performClick();
@@ -131,7 +131,7 @@ public class XrDepthPadTest {
         assertEquals(0, changes);
         touch(MotionEvent.ACTION_MOVE, .51f, 0);
         assertEquals(2.5f, depth, 0);
-        assertEquals(.40f, zero, 0);
+        assertEquals(.80f, zero, 0);
         touch(MotionEvent.ACTION_CANCEL, .51f, 0);
         touch(MotionEvent.ACTION_MOVE, 1, 1);
         assertEquals(1, changes);

@@ -2096,7 +2096,7 @@ public final class XrSessionSettingsControllerTest {
     @Test
     public void eachModeKeepsItsOwnStereoStrengthAcrossANewSessionOfTheSameApp() {
         XrSessionSettingsController controller = controller();
-        assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 3.5f, .415f));
+        assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 3.5f, .815f));
         assertTrue(controller.setStereoStrength(PresentationMode.GAME_3D, 1.6f, -.12f));
         assertTrue(controller.setStereoStrength(PresentationMode.CLIENT_SBS_AI, 2.45f));
         for (PresentationMode mode : STRENGTH_MODES) {
@@ -2112,7 +2112,7 @@ public final class XrSessionSettingsControllerTest {
         XrSessionSettingsController fresh = controller();
 
         assertEquals(3.5f, fresh.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
-        assertEquals(.40f, fresh.getZeroAdjustment(PresentationMode.HOST_SBS_AI), 0f);
+        assertEquals(.80f, fresh.getZeroAdjustment(PresentationMode.HOST_SBS_AI), 0f);
         assertEquals(-.12f, fresh.getZeroAdjustment(PresentationMode.GAME_3D), 0f);
         assertEquals(0f, fresh.getZeroAdjustment(PresentationMode.CLIENT_SBS_AI), 0f);
         assertEquals(1.6f, fresh.getStereoStrength(PresentationMode.GAME_3D), 0.0f);

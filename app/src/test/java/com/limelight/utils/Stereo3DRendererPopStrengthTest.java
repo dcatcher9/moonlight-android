@@ -157,12 +157,12 @@ public final class Stereo3DRendererPopStrengthTest {
     public void zeroOnlyChangeInvalidatesBothMapsAndKeepsDepth() {
         ReflectionHelpers.setField(renderer, "contractiveDisparityValid", true);
         ReflectionHelpers.setField(renderer, "warpMapValid", true);
-        renderer.setClientSbsPopStrength(2f, 0.40f);
-        renderer.setClientSbsPopStrength(2f, 0.41f);
+        renderer.setClientSbsPopStrength(2f, 0.80f);
+        renderer.setClientSbsPopStrength(2f, 0.81f);
         renderer.setClientSbsPopStrength(2f, -0.21f);
         adopt();
         assertEquals(2f, applied(), 0f);
-        assertEquals(0.40f, (float) ReflectionHelpers.getField(renderer, "appliedZero"), 0f);
+        assertEquals(0.80f, (float) ReflectionHelpers.getField(renderer, "appliedZero"), 0f);
         assertFalse(ReflectionHelpers.<Boolean>getField(renderer, "contractiveDisparityValid"));
         assertFalse(ReflectionHelpers.<Boolean>getField(renderer, "warpMapValid"));
     }
