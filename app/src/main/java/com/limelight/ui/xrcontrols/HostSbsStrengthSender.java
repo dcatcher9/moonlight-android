@@ -7,21 +7,21 @@ package com.limelight.ui.xrcontrols;
  *
  * <p>The host keeps the last strength it received from a source for the whole session and has
  * no reply, so this class only has to make sure that the host holds the viewer's value: it
- * sends the saved value once when a connection starts, the newest value while the slider moves,
+ * sends the saved value once when a connection starts, the newest value while the pad moves,
  * and the value again on entering the source's mode when the host does not hold it yet. A host
  * that did not advertise the message never receives it.</p>
  *
- * <p>Slider movement is coalesced. The first change is sent at once; while changes keep coming,
- * at most one message goes out per {@link #MIN_SEND_INTERVAL_MS} and it always carries the
+ * <p>Movement is coalesced. The first change after idle goes out at once. During a drag,
+ * at most one message goes out per negotiated control interval and it always carries the
  * newest value, so the last position of a drag is never lost. A failed send is not retried on a
- * timer: the next slider change or the next entry into the mode sends again.</p>
+ * timer: the next pad change or the next entry into the mode sends again.</p>
  *
  * <p>Main-thread only. The transport and the scheduler are supplied by the owner.</p>
  */
 public final class HostSbsStrengthSender {
     /** Sends one value; returns true when the control stream accepted it. */
     public interface Transport {
-        boolean send(float strength);
+        boolean send(float strength, int zeroHundredths);
     }
 
     /** The owner's main-thread timer and clock. */
@@ -33,17 +33,21 @@ public final class HostSbsStrengthSender {
         void removeCallbacks(Runnable action);
     }
 
-    /** At most five messages a second while the slider is dragged. */
+    /** Preserve the original slider cadence for strength-only hosts. */
     public static final long MIN_SEND_INTERVAL_MS = 200L;
+    /** About 30 updates per second during a continuous two-axis gesture. */
+    public static final long PAD_SEND_INTERVAL_MS = 33L;
 
     private final Transport transport;
     private final Scheduler scheduler;
     private final Runnable delayedSend = this::sendDelayed;
 
     private boolean supported;
+    private long intervalMillis = MIN_SEND_INTERVAL_MS;
     private float desired = StereoStrength.DEFAULT;
     /** The value the host holds from this connection, or NaN when it has received none. */
     private float lastSent = Float.NaN;
+    private int desiredZero, lastSentZero;
     private long lastAttemptAtMillis;
     private boolean attempted;
     private boolean delayedSendPosted;
@@ -63,7 +67,14 @@ public final class HostSbsStrengthSender {
      * that the first picture of this source's mode already uses it.
      */
     public void onConnectionStarted(boolean hostSupportsStrength, float savedStrength) {
+        onConnectionStarted(hostSupportsStrength, savedStrength, 0f, false);
+    }
+
+    public void onConnectionStarted(boolean hostSupportsStrength, float savedStrength, float zero,
+                                    boolean padSupported) {
         cancelDelayedSend();
+        intervalMillis = padSupported ? PAD_SEND_INTERVAL_MS : MIN_SEND_INTERVAL_MS;
+        desiredZero = StereoStrength.zeroStep(zero);
         supported = hostSupportsStrength;
         desired = StereoStrength.sanitize(savedStrength);
         lastSent = Float.NaN;
@@ -81,8 +92,13 @@ public final class HostSbsStrengthSender {
         attempted = false;
     }
 
-    /** The viewer moved this source's slider. */
+    /** The viewer moved this source's pad. */
     public void onStrengthChanged(float strength) {
+        onStrengthChanged(strength, 0f);
+    }
+
+    public void onStrengthChanged(float strength, float zero) {
+        desiredZero = StereoStrength.zeroStep(zero);
         desired = StereoStrength.sanitize(strength);
         requestSend();
     }
@@ -97,7 +113,7 @@ public final class HostSbsStrengthSender {
             return;
         }
         if (!needsSend()) {
-            // The slider came back to the value the host already holds.
+            // The pad came back to the value the host already holds.
             cancelDelayedSend();
             return;
         }
@@ -106,7 +122,7 @@ public final class HostSbsStrengthSender {
             return;
         }
         long wait = attempted
-                ? lastAttemptAtMillis + MIN_SEND_INTERVAL_MS - scheduler.uptimeMillis() : 0L;
+                ? lastAttemptAtMillis + intervalMillis - scheduler.uptimeMillis() : 0L;
         if (wait <= 0L) {
             sendNow();
         } else {
@@ -117,7 +133,7 @@ public final class HostSbsStrengthSender {
 
     private boolean needsSend() {
         // NaN compares unequal to every value, so a host that holds nothing always needs one.
-        return lastSent != desired;
+        return lastSent != desired || lastSentZero != desiredZero;
     }
 
     private void sendDelayed() {
@@ -130,8 +146,9 @@ public final class HostSbsStrengthSender {
     private void sendNow() {
         attempted = true;
         lastAttemptAtMillis = scheduler.uptimeMillis();
-        if (transport.send(desired)) {
+        if (transport.send(desired, desiredZero)) {
             lastSent = desired;
+            lastSentZero = desiredZero;
         }
     }
 

@@ -175,6 +175,19 @@ public class ShadowMoonBridge {
     public static boolean isHostSbsStrengthSupported() { return hostSbsStrengthSupported; }
 
     @Implementation
+    public static boolean isHostSbsDepthPadSupported() { return false; }
+
+    @Implementation
+    public static int sendHostSbsDepthPad(int source, float strength, int zero) {
+        hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength), zero});
+        return hostSbsStrengthResult;
+    }
+
+    public static int lastZeroStep() {
+        return hostSbsStrengthCalls.get(hostSbsStrengthCalls.size() - 1)[2];
+    }
+
+    @Implementation
     public static int sendHostSbsStrength(int source, float strength) {
         hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength)});
         return hostSbsStrengthResult;

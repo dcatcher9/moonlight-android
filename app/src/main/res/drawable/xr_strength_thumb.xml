@@ -3,14 +3,14 @@
     <item>
         <shape android:shape="rectangle">
             <size android:width="48dp" android:height="56dp" />
-            <corners android:radius="18dp" />
+            <corners android:radius="@dimen/xr_radius_card" />
             <solid android:color="@color/xr_strength_handle" />
             <stroke android:width="2dp" android:color="@color/xr_surface" />
         </shape>
     </item>
     <item android:gravity="center" android:width="5dp" android:height="26dp">
         <shape android:shape="rectangle">
-            <corners android:radius="3dp" />
+            <corners android:radius="@dimen/xr_radius_control" />
             <solid android:color="@color/xr_surface" />
         </shape>
     </item>

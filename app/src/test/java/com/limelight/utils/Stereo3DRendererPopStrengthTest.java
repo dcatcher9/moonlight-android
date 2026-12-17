@@ -67,7 +67,8 @@ public final class Stereo3DRendererPopStrengthTest {
     }
 
     private float requested() {
-        return ReflectionHelpers.getField(renderer, "requestedPopStrength");
+        Object position = ReflectionHelpers.getField(renderer, "requestedPosition");
+        return ReflectionHelpers.getField(position, "depth");
     }
 
     private float applied() {
@@ -153,6 +154,20 @@ public final class Stereo3DRendererPopStrengthTest {
     }
 
     @Test
+    public void zeroOnlyChangeInvalidatesBothMapsAndKeepsDepth() {
+        ReflectionHelpers.setField(renderer, "contractiveDisparityValid", true);
+        ReflectionHelpers.setField(renderer, "warpMapValid", true);
+        renderer.setClientSbsPopStrength(2f, 0.40f);
+        renderer.setClientSbsPopStrength(2f, 0.41f);
+        renderer.setClientSbsPopStrength(2f, -0.21f);
+        adopt();
+        assertEquals(2f, applied(), 0f);
+        assertEquals(0.40f, (float) ReflectionHelpers.getField(renderer, "appliedZero"), 0f);
+        assertFalse(ReflectionHelpers.<Boolean>getField(renderer, "contractiveDisparityValid"));
+        assertFalse(ReflectionHelpers.<Boolean>getField(renderer, "warpMapValid"));
+    }
+
+    @Test
     public void adoptionWithoutDepthOnScreenForcesNoPresent() {
         renderer.setClientSbsPopStrength(2.25f);
 
@@ -177,13 +192,13 @@ public final class Stereo3DRendererPopStrengthTest {
         String prepare = source.substring(source.indexOf("private boolean prepareMatchedDepth()"),
                 source.indexOf("private void disableContractiveDisparity("));
         assertTrue(prepare.contains(
-                "gpuDepthTextureId, gpuProfileTextureId, appliedPopStrength)"));
+                "gpuDepthTextureId, gpuProfileTextureId, appliedPopStrength, appliedZero)"));
 
         // Telemetry reports the viewer's value in place of the constant.
         String telemetry = source.substring(
                 source.indexOf("private SbsDepthTelemetrySnapshot toDepthTelemetry("),
                 source.indexOf("private SbsDepthTelemetrySnapshot toDepthTelemetry(") + 1600);
-        assertTrue(telemetry.contains("float popStrength = requestedPopStrength;"));
+        assertTrue(telemetry.contains("float popStrength = requestedPosition.depth;"));
         assertFalse(source.contains("FIXED_POP_STRENGTH"));
     }
 

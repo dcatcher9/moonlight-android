@@ -33,6 +33,20 @@ public final class StereoStrength {
     /** Per-mode key in the session settings store; the value is a float. */
     public static final String PREFERENCE_KEY = "xr_stereo_strength";
 
+    public static final String ZERO_KEY = "xr_stereo_zero_adjustment";
+    public static final int MIN_ZERO_STEP = ClientSbsV2CoordinateContract.MIN_ZERO_HUNDREDTHS;
+    public static final int MAX_ZERO_STEP = ClientSbsV2CoordinateContract.MAX_ZERO_HUNDREDTHS;
+    public static final int ZERO_STEP_COUNT = MAX_ZERO_STEP - MIN_ZERO_STEP;
+
+    public static int zeroStep(float adjustment) {
+        return Float.isFinite(adjustment)
+                ? Math.max(MIN_ZERO_STEP, Math.min(MAX_ZERO_STEP, Math.round(adjustment * 100f))) : 0;
+    }
+
+    public static float sanitizeZero(float adjustment) {
+        return zeroStep(adjustment) / 100f;
+    }
+
     private StereoStrength() {
     }
 

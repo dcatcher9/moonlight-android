@@ -175,9 +175,12 @@ public final class XrStereoStrengthPaneTest {
 
         // Client AI 3D is the headset's own and works with every host.
         XrStrengthControl client = open(PresentationMode.CLIENT_SBS_AI);
-        assertTrue(client.isEnabled());
+        assertEquals(View.GONE, client.getVisibility());
+        ViewGroup pad = ReflectionHelpers.getField(pane, "depthPad");
+        assertTrue(pad.isEnabled());
+        assertEquals(View.VISIBLE, pad.getVisibility());
         assertEquals(activity.getString(R.string.xr_stereo_strength_client_hint), hint());
-        ReflectionHelpers.<View>callInstanceMethod(client, "increaseButton").performClick();
+        pad.getChildAt(1).onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_RIGHT, null);
         assertEquals(java.util.Collections.singletonList("CLIENT_SBS_AI=2.25"), selections);
     }
 
@@ -206,6 +209,25 @@ public final class XrStereoStrengthPaneTest {
         assertTrue(control.isEnabled());
         assertEquals(2.1f, control.getStrength(), 0.0f);
         assertEquals(activity.getString(R.string.xr_stereo_strength_host_hint), hint());
+    }
+
+    @Test
+    public void padReplacesLegacyControlOnBothNegotiatedHostModes() {
+        presenter.setStereoStrengthModel(new StereoStrengthModel(3.2f, 2f, 2f,
+                StereoStrengthModel.HostSupport.DEPTH_PAD, .13f, -.04f, 0f));
+        for (PresentationMode mode : new PresentationMode[] {
+                PresentationMode.HOST_SBS_AI, PresentationMode.GAME_3D}) {
+            assertEquals(View.GONE, open(mode).getVisibility());
+            ViewGroup pad = ReflectionHelpers.getField(pane, "depthPad");
+            assertEquals(ViewGroup.LayoutParams.MATCH_PARENT, pad.getLayoutParams().width);
+            assertEquals(View.VISIBLE, pad.getVisibility());
+            assertTrue(pad.isEnabled());
+            pad.getChildAt(1).onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_UP, null);
+            assertTrue(pad.getChildAt(1).getContentDescription().toString().contains(
+                    mode == PresentationMode.HOST_SBS_AI ? "+0.14" : "-0.03"));
+        }
+        presenter.setSessionControlsEnabled(false);
+        assertFalse(ReflectionHelpers.<View>getField(pane, "depthPad").isEnabled());
     }
 
     @Test

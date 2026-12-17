@@ -29,7 +29,7 @@ public class ClientSbsGpuDisparityShadersTest {
         assertTrue(verticalForward.contains("(rawDepth - zero) * inverseAmplitude"));
         assertTrue(verticalForward.contains("uniform highp float uPopStrength;"));
         assertTrue(verticalForward.contains(
-                "float requested = uPopStrength * 0.00375000 * coordinate;"));
+                "float requested = uPopStrength * 0.00375000 * (coordinate + uZeroAdjustment);"));
         assertFalse(verticalForward.contains("1.75"));
         assertFalse(verticalForward.contains("uInverseRawCoordinateScale"));
         assertFalse(verticalForward.contains("hostV2Curve"));
@@ -149,7 +149,7 @@ public class ClientSbsGpuDisparityShadersTest {
         for (String shader : mapping) {
             assertEquals(1, occurrences(shader, "uniform highp float uPopStrength;"));
             assertEquals(1, occurrences(shader,
-                    "float requested = uPopStrength * 0.00375000 * coordinate;"));
+                    "float requested = uPopStrength * 0.00375000 * (coordinate + uZeroAdjustment);"));
             // The former literal is gone, so no program holds a second, stale strength.
             assertFalse(shader.contains("1.75"));
         }

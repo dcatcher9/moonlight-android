@@ -216,8 +216,18 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private int gpuDepthTextureId;
     private int gpuProfileTextureId;
     /** The viewer's Client AI 3D strength; written by the UI thread, read by the GL thread. */
-    private volatile float requestedPopStrength =
-            ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
+    private static final class Position {
+        final float depth, zero;
+
+        Position(float depth, float zero) {
+            this.depth = depth;
+            this.zero = zero;
+        }
+    }
+
+    private volatile Position requestedPosition =
+            new Position(ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH, 0f);
+    private float appliedZero;
     /** Strength the published parallax field and warp maps were built with. GL thread only. */
     private float appliedPopStrength = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     private int gpuParallaxTextureId;
@@ -253,7 +263,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     }
 
     private SbsDepthTelemetrySnapshot toDepthTelemetry(DepthHealthState health) {
-        float popStrength = requestedPopStrength;
+        float popStrength = requestedPosition.depth;
         if (!health.available) {
             return SbsDepthTelemetrySnapshot.unavailable(
                     health.readbackFailed
@@ -644,11 +654,17 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
      * outside the contract's range is ignored.
      */
     public void setClientSbsPopStrength(float strength) {
+        setClientSbsPopStrength(strength, 0f);
+    }
+
+    public void setClientSbsPopStrength(float strength, float zero) {
+        Position current = requestedPosition;
         if (!ClientSbsV2CoordinateContract.isValidPopStrength(strength)
-                || requestedPopStrength == strength) {
+                || !ClientSbsV2CoordinateContract.isValidZero(zero)
+                || (current.depth == strength && current.zero == zero)) {
             return;
         }
-        requestedPopStrength = strength;
+        requestedPosition = new Position(strength, zero);
         // Before EGL attaches, and outside Client SBS, the first draw of the next entry reads
         // the new value; there is no render owner to wake and nothing on screen to rebuild.
         if (!clientSbs || shuttingDown.get() || !outputSurfaceValidated) {
@@ -1822,11 +1838,12 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
      * for it, which is the one draw this renderer submits without a newly adopted result.
      */
     private boolean adoptRequestedPopStrength() {
-        float requested = requestedPopStrength;
-        if (requested == appliedPopStrength) {
+        Position requested = requestedPosition;
+        if (requested.depth == appliedPopStrength && requested.zero == appliedZero) {
             return false;
         }
-        appliedPopStrength = requested;
+        appliedPopStrength = requested.depth;
+        appliedZero = requested.zero;
         contractiveDisparityValid = false;
         warpMapValid = false;
         return hasPresentableDepth();
@@ -1950,7 +1967,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 // raw V2 conditioner. A client-only prefilter changes silhouettes and rounds the
                 // model field to half precision before subtracting the R32F adaptive zero.
                 gpuParallaxTextureId = disparityProcessor.process(
-                        gpuDepthTextureId, gpuProfileTextureId, appliedPopStrength);
+                        gpuDepthTextureId, gpuProfileTextureId, appliedPopStrength, appliedZero);
                 contractiveDisparityValid = gpuParallaxTextureId != 0;
                 if (!contractiveDisparityValid) {
                     disableContractiveDisparity("processor published an empty field");

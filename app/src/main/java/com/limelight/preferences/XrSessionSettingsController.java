@@ -91,6 +91,7 @@ public final class XrSessionSettingsController {
      * The 3D strength of each mode that has one. It is not part of the staged quality: a change
      * applies to the running stream at once and is saved on its own, with no reconnect.
      */
+    private final EnumMap<PresentationMode, Float> zeroAdjustments = new EnumMap<>(PresentationMode.class);
     private final EnumMap<PresentationMode, Float> stereoStrengths =
             new EnumMap<>(PresentationMode.class);
 
@@ -189,7 +190,13 @@ public final class XrSessionSettingsController {
             pendingModeQuality.put(mode, new EnumMap<>(applied));
             appliedModeQualitySources.put(mode, sources);
             if (StereoStrength.appliesTo(mode)) {
-                stereoStrengths.put(mode, readStereoStrength(snapshot.preferencesForMode(mode)));
+                SharedPreferences settings = snapshot.preferencesForMode(mode);
+                stereoStrengths.put(mode, readStereoStrength(settings));
+                try {
+                    zeroAdjustments.put(mode, StereoStrength.sanitizeZero(settings.getFloat(StereoStrength.ZERO_KEY, 0f)));
+                } catch (ClassCastException invalid) {
+                    zeroAdjustments.put(mode, 0f);
+                }
             }
         }
         startupMode = PresentationMode.safeStartupMode(startupModeOverride != null
@@ -686,7 +693,10 @@ public final class XrSessionSettingsController {
             StereoStrengthModel.HostSupport hostSupport) {
         return new StereoStrengthModel(stereoStrengths.get(PresentationMode.HOST_SBS_AI),
                 stereoStrengths.get(PresentationMode.GAME_3D),
-                stereoStrengths.get(PresentationMode.CLIENT_SBS_AI), hostSupport);
+                stereoStrengths.get(PresentationMode.CLIENT_SBS_AI), hostSupport,
+                getZeroAdjustment(PresentationMode.HOST_SBS_AI),
+                getZeroAdjustment(PresentationMode.GAME_3D),
+                getZeroAdjustment(PresentationMode.CLIENT_SBS_AI));
     }
 
     /**
@@ -695,15 +705,26 @@ public final class XrSessionSettingsController {
      * {@link #commitStereoStrength}.
      */
     public boolean setStereoStrength(PresentationMode mode, float strength) {
+        return setStereoStrength(mode, strength, getZeroAdjustment(mode));
+    }
+
+    public float getZeroAdjustment(PresentationMode mode) {
+        requireStereoStrength(mode);
+        return zeroAdjustments.get(mode);
+    }
+
+    public boolean setStereoStrength(PresentationMode mode, float strength, float zero) {
         float current = requireStereoStrength(mode);
-        if (!Float.isFinite(strength)) {
+        if (!Float.isFinite(strength) || !Float.isFinite(zero)) {
             throw new IllegalArgumentException("3D strength must be finite");
         }
         float next = StereoStrength.sanitize(strength);
-        if (next == current) {
+        float adjustment = StereoStrength.sanitizeZero(zero);
+        if (next == current && getZeroAdjustment(mode) == adjustment) {
             return false;
         }
         stereoStrengths.put(mode, next);
+        zeroAdjustments.put(mode, adjustment);
         return true;
     }
 
@@ -714,7 +735,8 @@ public final class XrSessionSettingsController {
             return false;
         }
         return store.edit(pc, app, expectedLocalSessionId).setModeValue(mode,
-                StereoStrength.PREFERENCE_KEY, strength, StereoStrength.DEFAULT).commit();
+                StereoStrength.PREFERENCE_KEY, strength, StereoStrength.DEFAULT)
+                .setModeValue(mode, StereoStrength.ZERO_KEY, getZeroAdjustment(mode), 0f).commit();
     }
 
     private float requireStereoStrength(PresentationMode mode) {

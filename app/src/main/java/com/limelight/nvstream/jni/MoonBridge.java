@@ -427,6 +427,8 @@ public class MoonBridge {
 
     /** True once the host's SDP advertised Host SBS strength v1 on an encrypted control stream. */
     public static native boolean isHostSbsStrengthSupported();
+    public static native boolean isHostSbsDepthPadSupported();
+    public static native int sendHostSbsDepthPad(int source, float strength, int zeroHundredths);
     /** Sources of {@link #sendHostSbsStrength}: whose strength the value is. */
     public static final int HOST_SBS_STRENGTH_SOURCE_HOST_AI = 0;
     public static final int HOST_SBS_STRENGTH_SOURCE_GAME = 1;

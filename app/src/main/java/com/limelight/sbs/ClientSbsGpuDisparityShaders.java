@@ -17,7 +17,8 @@ final class ClientSbsGpuDisparityShaders {
      * Float32 result: {@code 1.75 * 0.00375} rounds to one value whether a compiler folds it in
      * single or double precision or the GPU multiplies it per sample.
      */
-    private static final String POP_STRENGTH_UNIFORM = "uniform highp float uPopStrength;\n";
+    private static final String POP_STRENGTH_UNIFORM = "uniform highp float uPopStrength;\n"
+            + "uniform highp float uZeroAdjustment;\n";
 
     private ClientSbsGpuDisparityShaders() {
     }
@@ -289,7 +290,7 @@ final class ClientSbsGpuDisparityShaders {
                 + "  if (isnan(coordinate) || isinf(coordinate)) return 0.0;\n"
                 + "  float requested = uPopStrength"
                 + " * " + floatLiteral(ClientSbsV2CoordinateContract.PARALLAX_PER_POP)
-                + " * coordinate;\n"
+                + " * (coordinate + uZeroAdjustment);\n"
                 + "  return boundDisplayParallax(requested);\n"
                 + "}\n"
                 + "float disparityCandidate(int x, int y, float zero,\n"

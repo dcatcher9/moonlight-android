@@ -33,6 +33,7 @@ import com.limelight.ui.xrcontrols.XrControlUiState;
 import com.limelight.ui.xrcontrols.XrResolutionSelector;
 import com.limelight.ui.xrcontrols.XrSegmentedLadder;
 import com.limelight.ui.xrcontrols.XrStrengthControl;
+import com.limelight.ui.xrcontrols.XrDepthPad;
 
 import java.util.EnumMap;
 import java.util.List;
@@ -75,7 +76,7 @@ final class XrModeOptionsPane {
         StereoStrengthModel stereoStrengthModel();
 
         /** Applies and saves a strength the viewer chose; returns true when it was taken. */
-        boolean onStereoStrengthSelected(PresentationMode mode, float strength);
+        boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero);
 
         String modeLabel(PresentationMode mode);
 
@@ -174,6 +175,7 @@ final class XrModeOptionsPane {
     private TextView gameSourceStatusView;
     private TextView gameSourceDetailView;
     private XrStrengthControl stereoStrengthControl;
+    private XrDepthPad depthPad;
     private TextView stereoStrengthHintView;
     /** String resource the hint shows; a change can alter the card's height. */
     private int stereoStrengthHintText;
@@ -686,7 +688,11 @@ final class XrModeOptionsPane {
                 activity.getString(R.string.xr_stereo_strength_title));
         stereoStrengthControl = new XrStrengthControl(activity);
         stereoStrengthControl.setOnStrengthChangedListener(
-                strength -> host.onStereoStrengthSelected(mode, strength));
+                strength -> host.onStereoStrengthSelected(mode, strength, host.stereoStrengthModel().zeroFor(mode)));
+        depthPad = new XrDepthPad(activity,
+                (strength, zero) -> host.onStereoStrengthSelected(mode, strength, zero));
+        card.addView(depthPad, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         card.addView(stereoStrengthControl, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
@@ -711,8 +717,16 @@ final class XrModeOptionsPane {
         }
         StereoStrengthModel model = host.stereoStrengthModel();
         boolean adjustable = model.isAdjustable(mode);
+        boolean showPad = model.hasPad(mode);
+        if ((depthPad.getVisibility() == View.VISIBLE) != showPad) {
+            depthPad.setVisibility(showPad ? View.VISIBLE : View.GONE);
+            scheduleModeOptionsPanelFit();
+        }
+        depthPad.setPosition(model.strengthFor(mode), model.zeroFor(mode));
+        depthPad.setEnabled(showPad && host.sessionControlsEnabled());
+        stereoStrengthControl.setVisibility(showPad ? View.GONE : View.VISIBLE);
         stereoStrengthControl.setStrength(model.strengthFor(mode));
-        stereoStrengthControl.setEnabled(adjustable && host.sessionControlsEnabled());
+        stereoStrengthControl.setEnabled(!showPad && adjustable && host.sessionControlsEnabled());
         boolean refused = model.isRefusedByHost(mode);
         int hint = refused ? R.string.xr_stereo_strength_host_unsupported
                 : mode == PresentationMode.HOST_SBS_AI ? R.string.xr_stereo_strength_host_hint
@@ -738,6 +752,7 @@ final class XrModeOptionsPane {
         gameSourceStatusView = null;
         gameSourceDetailView = null;
         stereoStrengthControl = null;
+        depthPad = null;
         stereoStrengthHintView = null;
         stereoStrengthHintText = 0;
         cinemaEnvironmentChoiceGroup = null;

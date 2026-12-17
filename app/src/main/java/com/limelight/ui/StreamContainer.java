@@ -121,6 +121,7 @@ public class StreamContainer extends FrameLayout {
     // own thread for a pause or close request and posts the acknowledgement here; that posted
     // callback checks this flag, so it cannot rebind the decoder to an already-disposed XR surface.
     private volatile boolean mDestroyed = false;
+    private float mClientSbsZero;
     private float mClientSbsPopStrength = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     private boolean mStereoRendererDestroyed;
     private boolean mStereoRendererDestroyStarted;
@@ -156,12 +157,18 @@ public class StreamContainer extends FrameLayout {
      * handed to it when it is created; a running renderer applies it at its next draw.
      */
     public void setClientSbsPopStrength(float strength) {
-        if (!ClientSbsV2CoordinateContract.isValidPopStrength(strength)) {
+        setClientSbsPopStrength(strength, 0f);
+    }
+
+    public void setClientSbsPopStrength(float strength, float zero) {
+        if (!ClientSbsV2CoordinateContract.isValidPopStrength(strength)
+                || !ClientSbsV2CoordinateContract.isValidZero(zero)) {
             return;
         }
         mClientSbsPopStrength = strength;
+        mClientSbsZero = zero;
         if (mStereoRenderer != null) {
-            mStereoRenderer.setClientSbsPopStrength(strength);
+            mStereoRenderer.setClientSbsPopStrength(strength, zero);
         }
     }
 
@@ -366,7 +373,7 @@ public class StreamContainer extends FrameLayout {
                 }
             }, context, prefConfig, false);
             mStereoRenderer.setDecodedSourceIdentityTracker(mDecodedSourceIdentityTracker);
-            mStereoRenderer.setClientSbsPopStrength(mClientSbsPopStrength);
+            mStereoRenderer.setClientSbsPopStrength(mClientSbsPopStrength, mClientSbsZero);
             updateClientSbsPerformanceSampling();
             // Client SBS renders into a negotiated-size packed XR compositor surface, which is
             // unrelated to this view's on-screen size. Tell the renderer both dimensions explicitly.

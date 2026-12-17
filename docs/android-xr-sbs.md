@@ -201,13 +201,11 @@ gamma option deliberately retries; selecting the already active option otherwise
 Reconnect and later launches of the same app on the same PC restore the desired setting through
 launch/resume. Every new connection still requires fresh host confirmation before reporting it active.
 
-**3D strength** is the one depth setting the viewer has, and only in Host AI 3D, Game 3D and Client
-AI 3D; 2D and Movie 3D have none. Each of the three modes keeps its own value, from 1.5 to 3.5 in
-steps of 0.05 with a default of 2.0, saved for each app on each paired PC with that mode's other
-settings. It has no global default and is not a staged setting: moving the slider in the mode's
-options pane changes the running stream at once, with no Apply and no reconnect, and the value is
-saved a moment after the slider rests. `ClientSbsV2CoordinateContract` owns the range and
-`StereoStrength` the steps and the saved-value key.
+**3D strength** is one pad in Host AI 3D, Game 3D and Client AI 3D. Moving right increases
+depth from 1.5 to 3.5 in steps of 0.05. Moving up increases normalized zero adjustment from
+−0.20 to +0.40 in steps of 0.01, bringing the scene closer. Each mode saves both values per
+app and paired PC shortly after the gesture, with no Apply or reconnect. Existing depth
+values survive the upgrade. Default restores (2.00, 0.00). 2D and Movie 3D have no pad.
 
 - The headset applies the Client AI 3D value itself, on every host
   ([Depth Coordinate V2](#adaptive-client-sbs-depth-coordinate-v2)).
@@ -221,10 +219,13 @@ the host's SDP `x-ss-video.hostSbsStrengthVersion:1`; the client sends no SDP at
 launch field for them. On any other host both sliders are shown disabled with the reason, and no
 strength message is sent. The reliable encrypted control request `0x300E` is exactly eight
 little-endian bytes: `{u8 version=1, u8 source, u16 reserved=0, f32 strength}`, where source `0` is
-Host AI 3D and `1` is Game 3D. There is no acknowledgement. The host keeps the last value of each
+Host AI 3D and `1` is Game 3D. With the additional exact SDP attribute
+`x-ss-video.hostSbsDepthPadVersion:1`, the same request carries version 2,
+signed adjustment hundredths in byte 2 and zero in byte 3. Older strength-capable
+hosts keep the horizontal slider and version 1. There is no acknowledgement. The host keeps the last value of each
 source for the whole session and uses the default until it receives one. The client therefore
-sends both saved values once when the control stream is up, a source's value while its slider
-moves (at most five a second, always ending with the newest), and a source's value again on
+sends both saved pairs once when the control stream is up, a source's pair while its control
+moves (33 ms between pad sends, 200 ms for legacy sliders, always ending with the newest), and a source's value again on
 entering its mode when the host does not yet hold it. A failed send is not retried on a timer.
 
 The standard **Video frame pacing** list is the only decoder release-policy control. **Prefer lowest
@@ -778,8 +779,7 @@ normalized P2/P98 stretch, subject recentering, Bestv2 polynomial, shot-latched 
 nonlinear far/near curve, soft fourth-root container, and adaptive pop do not participate in
 reprojection. Pop is the viewer's Client AI 3D strength: a uniform of the first conditioning
 pass, so a change needs no new program, and at 1.75 it multiplies each coordinate by the
-same Float32 value the former compiled-in constant did. Do not reintroduce convergence, balance,
-movie-mode, zero-plane, or legacy geometry controls.
+same Float32 value the former compiled-in constant did. A second uniform adds the normalized placement adjustment before gain and clipping.
 
 Original ZipDepth Base does not share the host hybrid model's output units. Each immutable graph
 therefore carries one positive, offline-fitted raw-coordinate scale, retained as its adaptive
@@ -847,7 +847,7 @@ For a finite raw sample `d` and the current zero/inverse amplitude, the pointwis
 
 ```text
 c = (d - zero) * k
-requested = pop * 0.00375 * c
+requested = pop * 0.00375 * (c + zeroAdjustment)
 p = clamp(requested, -0.04, +0.04)
 ```
 
@@ -882,7 +882,7 @@ axis. Each refined texel bilinearly samples the exact 1x seed, reconstructs both
 and performs one more paired-eye fixed-point correction against the conditioned `R32F` parallax
 field. The full-width packed-SBS draw then consumes the refined cache and request-resolution matched
 color. Its steady per-output cost remains one warp-map lookup plus one color lookup; refinement runs
-only when a real inferred raw result is postprocessed or the viewer changes the strength, and
+only when a real inferred raw result is postprocessed or the viewer changes either axis, and
 near-identical reuse freezes both caches. A strength change rebuilds the conditioned field and both
 caches from the raw depth and profile the renderer already holds; it runs no inference and leaves
 the adaptive camera and the reuse reference as they were.
@@ -1524,10 +1524,13 @@ stream restart.
 2D and Host AI rows also show their presentation/source status. Client AI adds only its fixed
 ZipDepth identity, resolution-derived aspect bucket, and live GPU backend status; it has no model
 selector, convergence, balance, or depth-inference cadence controls. Host AI, Game and Client AI
-each show a [3D strength](#shared-stream-behavior) card above the quality rows. The seek bar has
-a 48 × 56 dp grip in an 80 dp tall touch area and a step button at each end for fine adjustments.
-**Default** restores 2.00 for the open mode and clears its saved override. The slider stays
-usable during a settings transaction, because the strength is not part of one.
+each show a [3D strength](#shared-stream-behavior) card above the quality rows. The row fills
+the card width, with the live values, sample side view and **Default** on the left. The pad on the right
+accepts taps and drags, with a 58 dp grip and a diamond at the default. The neutral row
+is two-thirds of the way down the active grid. The 41 × 61 dots
+mark every selectable pair. The grip tracks the pinch continuously and settles on the selected
+dot at release. **Default** clears both overrides for the open
+mode. The control stays usable during settings transactions.
 Game's card identifies
 ReShade or a compatible provider and reflects host-confirmed source status, without a provider
 selector, Ready toggle, or image heuristic. Movie's card exposes only the implemented 2D/Half SBS/Full SBS interpretation

@@ -44,6 +44,7 @@ public class HostSbsStrengthSenderTest {
     }
 
     private final List<Float> sent = new ArrayList<>();
+    private final List<Integer> zeroSteps = new ArrayList<>();
     private boolean transportAccepts = true;
     private int attempts;
     private FakeScheduler scheduler;
@@ -52,13 +53,47 @@ public class HostSbsStrengthSenderTest {
     @Before
     public void setUp() {
         scheduler = new FakeScheduler();
-        sender = new HostSbsStrengthSender(strength -> {
+        sender = new HostSbsStrengthSender((strength, zero) -> {
             attempts++;
             if (transportAccepts) {
                 sent.add(strength);
+                zeroSteps.add(zero);
             }
             return transportAccepts;
         }, scheduler);
+    }
+
+    @Test
+    public void verticalAndDiagonalGesturesDeliverTheFinalPair() {
+        sender.onConnectionStarted(true, 2f, -.2f, true);
+        sender.onStrengthChanged(2f, .02f);
+        sender.onStrengthChanged(2f, .15f);
+        scheduler.advance(32);
+        assertEquals(1, sent.size());
+        scheduler.advance(1);
+        assertEquals(Arrays.asList(-20, 15), zeroSteps);
+        sender.onStrengthChanged(3.5f, .40f);
+        scheduler.advance(33);
+        assertEquals(java.util.Arrays.asList(2f, 2f, 3.5f), sent);
+        assertEquals(java.util.Arrays.asList(-20, 15, 40), zeroSteps);
+    }
+
+    @Test
+    public void intermediatePadPositionsAreSentThroughoutTheDragAndLastPositionIsKept() {
+        sender.onConnectionStarted(true, 2f, 0f, true);
+        for (int i = 1; i <= 40; ++i) {
+            sender.onStrengthChanged(StereoStrength.fromStep(i), (i - 20) / 100f);
+            scheduler.advance(11);
+            assertEquals(1 + i / 3, sent.size());
+            if (i % 3 == 0) {
+                assertEquals(Integer.valueOf(i - 20), zeroSteps.get(i / 3));
+                assertEquals(StereoStrength.fromStep(i), sent.get(i / 3), 0f);
+            }
+        }
+        scheduler.advance(33);
+        assertEquals(3.5f, sent.get(sent.size() - 1), 0f);
+        assertEquals(Integer.valueOf(20), zeroSteps.get(zeroSteps.size() - 1));
+        assertTrue(scheduler.posted == null);
     }
 
     @Test

@@ -137,6 +137,10 @@ public class XrStreamPresenter {
             return false;
         }
 
+        default boolean onStereoPadSelected(PresentationMode mode, float strength, float zero) {
+            return onStereoStrengthSelected(mode, strength);
+        }
+
         default void onPresentationModeCommitted(PresentationMode mode) {
         }
 
@@ -792,8 +796,8 @@ public class XrStreamPresenter {
 
                     @Override
                     public boolean onStereoStrengthSelected(PresentationMode mode,
-                                                            float strength) {
-                        return XrStreamPresenter.this.onStereoStrengthSelected(mode, strength);
+                                                            float strength, float zero) {
+                        return XrStreamPresenter.this.onStereoStrengthSelected(mode, strength, zero);
                     }
 
                     @Override
@@ -1150,12 +1154,12 @@ public class XrStreamPresenter {
     }
 
     /** The slider moved: the listener applies and saves the value; nothing is staged. */
-    private boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
+    private boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero) {
         if (!sessionControlsEnabled || !stereoStrengthModel.isAdjustable(mode)
-                || !controlActionListener.onStereoStrengthSelected(mode, strength)) {
+                || !controlActionListener.onStereoPadSelected(mode, strength, zero)) {
             return false;
         }
-        stereoStrengthModel = stereoStrengthModel.withStrength(mode, strength);
+        stereoStrengthModel = stereoStrengthModel.withStrength(mode, strength, zero);
         return true;
     }
 

@@ -41,6 +41,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     private int verticalTexture;
     private int finalTexture;
     private int popStrengthUniform = -1;
+    private int zeroUniform = -1;
     private boolean validateDispatches = true;
     private boolean released;
 
@@ -84,10 +85,13 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
      * Commands remain asynchronous and ordered in the caller's current renderer context.
      * {@code popStrength} is a uniform of the first pass, so a new value needs no new program.
      */
-    public int process(int depthTexture, int profileTexture, float popStrength) {
+    public int process(int depthTexture, int profileTexture, float popStrength, float zero) {
         assertOwnerContext();
         if (depthTexture == 0 || profileTexture == 0) {
             throw new IllegalArgumentException("Depth and profile textures must be valid");
+        }
+        if (!ClientSbsV2CoordinateContract.isValidZero(zero)) {
+            throw new IllegalArgumentException("Zero adjustment is outside its range");
         }
         if (!ClientSbsV2CoordinateContract.isValidPopStrength(popStrength)) {
             throw new IllegalArgumentException("Pop strength is outside its range");
@@ -99,6 +103,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         try {
             GLES20.glUseProgram(verticalProgram);
             GLES20.glUniform1f(popStrengthUniform, popStrength);
+            GLES20.glUniform1f(zeroUniform, zero);
             bindTexture(0, depthTexture);
             bindTexture(1, profileTexture);
             if (cooperativeScan) {
@@ -201,6 +206,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         setSampler(verticalProgram, "uDepthTexture", 0);
         setSampler(verticalProgram, "uProfileTexture", 1);
         popStrengthUniform = requiredUniform(verticalProgram, "uPopStrength");
+        zeroUniform = requiredUniform(verticalProgram, "uZeroAdjustment");
         setSampler(horizontalProgram, "uVerticalConditioned", 0);
         if (!cooperativeScan) {
             setSampler(verticalFinishProgram, "uEnvelopeScratch", 0);
@@ -275,6 +281,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         horizontalProgram = 0;
         horizontalFinishProgram = 0;
         popStrengthUniform = -1;
+        zeroUniform = -1;
         envelopeTexture = 0;
         verticalTexture = 0;
         finalTexture = 0;

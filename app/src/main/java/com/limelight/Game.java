@@ -273,9 +273,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 }
 
                 @Override
-                public void applyClientStereoStrength(float strength) {
+                public void applyClientStereoStrength(float strength, float zero) {
                     if (streamContainer != null) {
-                        streamContainer.setClientSbsPopStrength(strength);
+                        streamContainer.setClientSbsPopStrength(strength, zero);
                     }
                 }
             }, reconnectHandler);
@@ -491,7 +491,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 streamContainer.getClientSbsPipelineContract());
         // The renderer starts from the strength saved for Client AI 3D, whichever mode is first.
         streamContainer.setClientSbsPopStrength(xrSessionSettingsController.getStereoStrength(
-                PresentationMode.CLIENT_SBS_AI));
+                PresentationMode.CLIENT_SBS_AI), xrSessionSettingsController.getZeroAdjustment(PresentationMode.CLIENT_SBS_AI));
         xrSessionSettingsController.setLiveVideoModeSupported(atomicPresentationV2Supported);
         presenter.setHostControlExtensionsSupported(hostSessionIdSupported);
         presenter.setAtomicPresentationV2Supported(atomicPresentationV2Supported);
@@ -3575,6 +3575,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // Serverinfo and the host's SDP must both advertise the strength message.
         final boolean negotiatedHostSbsStrength = conn != null
                 && conn.isHostSbsStrengthV1Supported() && MoonBridge.isHostSbsStrengthSupported();
+        final boolean negotiatedDepthPad = negotiatedHostSbsStrength && MoonBridge.isHostSbsDepthPadSupported();
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3598,7 +3599,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 }
                 // Sends the saved Host AI 3D and Game 3D strengths before either mode can be
                 // entered on this connection.
-                xrSettingsApply.onConnectionStarted(negotiatedHostSbsStrength);
+                xrSettingsApply.onConnectionStarted(negotiatedHostSbsStrength, negotiatedDepthPad);
                 if (xrSessionSettingsController != null) {
                     xrSessionSettingsController.setLiveVideoModeSupported(
                             negotiatedAtomicPresentationV2);

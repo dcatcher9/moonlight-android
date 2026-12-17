@@ -65,7 +65,7 @@ final class XrSettingsApplyCoordinator {
         void disconnectFromControls();
 
         /** Hands the Client AI 3D strength to the headset's renderer. */
-        void applyClientStereoStrength(float strength);
+        void applyClientStereoStrength(float strength, float zero);
     }
 
     /** How long the slider rests before its value is written to the session record. */
@@ -207,19 +207,26 @@ final class XrSettingsApplyCoordinator {
         @Override
         public boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
             XrSessionSettingsController controller = host.settingsController();
+            return controller != null && StereoStrength.appliesTo(mode)
+                    && onStereoPadSelected(mode, strength, controller.getZeroAdjustment(mode));
+        }
+
+        @Override
+        public boolean onStereoPadSelected(PresentationMode mode, float strength, float zero) {
+            XrSessionSettingsController controller = host.settingsController();
             if (controller == null || !StereoStrength.appliesTo(mode)
-                    || !Float.isFinite(strength)) {
+                    || !Float.isFinite(strength) || !Float.isFinite(zero)) {
                 return false;
             }
-            if (!controller.setStereoStrength(mode, strength)) {
+            if (!controller.setStereoStrength(mode, strength, zero)) {
                 return true;
             }
             float selected = controller.getStereoStrength(mode);
             HostSbsStrengthSender sender = hostSbsStrength.get(mode);
             if (sender != null) {
-                sender.onStrengthChanged(selected);
+                sender.onStrengthChanged(selected, controller.getZeroAdjustment(mode));
             } else {
-                host.applyClientStereoStrength(selected);
+                host.applyClientStereoStrength(selected, controller.getZeroAdjustment(mode));
             }
             stereoStrengthSaveQueued.add(mode);
             handler.removeCallbacks(stereoStrengthSaveRunnable);
@@ -291,7 +298,9 @@ final class XrSettingsApplyCoordinator {
     private void addHostSbsStrengthSender(PresentationMode mode, int source,
                                           HostSbsStrengthSender.Scheduler scheduler) {
         hostSbsStrength.put(mode, new HostSbsStrengthSender(
-                strength -> MoonBridge.sendHostSbsStrength(source, strength) > 0, scheduler));
+                (strength, zero) -> hostSbsStrengthSupport == StereoStrengthModel.HostSupport.DEPTH_PAD
+                        ? MoonBridge.sendHostSbsDepthPad(source, strength, zero) > 0
+                        : MoonBridge.sendHostSbsStrength(source, strength) > 0, scheduler));
     }
 
     /** The presenter's control listener; every callback runs on the main thread. */
@@ -310,14 +319,20 @@ final class XrSettingsApplyCoordinator {
      * connection already has its value.
      */
     void onConnectionStarted(boolean supported) {
+        onConnectionStarted(supported, false);
+    }
+
+    void onConnectionStarted(boolean supported, boolean pad) {
         XrSessionSettingsController controller = host.settingsController();
-        hostSbsStrengthSupport = supported ? StereoStrengthModel.HostSupport.SUPPORTED
+        hostSbsStrengthSupport = supported && pad ? StereoStrengthModel.HostSupport.DEPTH_PAD
+                : supported ? StereoStrengthModel.HostSupport.SUPPORTED
                 : StereoStrengthModel.HostSupport.UNSUPPORTED;
         for (java.util.Map.Entry<PresentationMode, HostSbsStrengthSender> entry
                 : hostSbsStrength.entrySet()) {
             entry.getValue().onConnectionStarted(supported && controller != null,
                     controller != null ? controller.getStereoStrength(entry.getKey())
-                            : StereoStrength.DEFAULT);
+                            : StereoStrength.DEFAULT,
+                    controller != null ? controller.getZeroAdjustment(entry.getKey()) : 0f, pad);
         }
     }
 

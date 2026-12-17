@@ -64,7 +64,7 @@ public final class XrSettingsApplyCoordinatorTest {
         }
         @Override public void disconnectFromControls() { disconnects++; }
         java.util.List<Float> clientStrengths = new java.util.ArrayList<>();
-        @Override public void applyClientStereoStrength(float strength) {
+        @Override public void applyClientStereoStrength(float strength, float zero) {
             clientStrengths.add(strength);
         }
     }
@@ -89,7 +89,8 @@ public final class XrSettingsApplyCoordinatorTest {
         strengths.put(CLIENT_AI, clientAi);
         when(host.controller.getStereoStrength(any())).thenAnswer(
                 call -> strengths.get(call.<com.limelight.ui.PresentationMode>getArgument(0)));
-        when(host.controller.setStereoStrength(any(), org.mockito.ArgumentMatchers.anyFloat()))
+        when(host.controller.setStereoStrength(any(), org.mockito.ArgumentMatchers.anyFloat(),
+                org.mockito.ArgumentMatchers.anyFloat()))
                 .thenAnswer(call -> {
                     Float next = call.getArgument(1);
                     return !next.equals(strengths.put(call.getArgument(0), next));
@@ -121,6 +122,20 @@ public final class XrSettingsApplyCoordinatorTest {
                 coordinator.hostSbsStrengthSupport());
         // The Client AI 3D value never goes to the host.
         assertTrue(host.clientStrengths.isEmpty());
+    }
+
+    @Test public void padNegotiationSendsPositionAndStrengthTogether() {
+        stubStereoStrengths(2.0f, 1.6f, 2.5f);
+        when(host.controller.getZeroAdjustment(GAME)).thenReturn(-.12f);
+        coordinator.onConnectionStarted(true, true);
+        assertEquals(com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.DEPTH_PAD,
+                coordinator.hostSbsStrengthSupport());
+        assertEquals(2, sentCount());
+        when(host.controller.getZeroAdjustment(HOST_AI)).thenReturn(.17f);
+        assertTrue(coordinator.controlActionListener().onStereoPadSelected(HOST_AI, 3.2f, .17f));
+        advance(33);
+        assertEquals(java.util.Arrays.asList(2.0f, 3.2f), sentTo(SOURCE_HOST_AI));
+        assertEquals(17, com.limelight.shadows.ShadowMoonBridge.lastZeroStep());
     }
 
     @Test public void anUnsupportedHostNeverReceivesAStrength() {
