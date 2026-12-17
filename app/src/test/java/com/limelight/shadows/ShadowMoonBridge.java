@@ -59,6 +59,26 @@ public class ShadowMoonBridge {
     private static int streamGammaCallCount;
     private static int lastStreamGammaMode;
     private static int lastStreamGammaRequestId;
+    private static boolean hostSbsStrengthSupported;
+    private static int hostSbsStrengthResult = 1;
+    /** Every strength request as {source, Float.floatToIntBits(strength)}, in call order. */
+    private static final List<int[]> hostSbsStrengthCalls = new ArrayList<>();
+
+    public static void setHostSbsStrengthSupported(boolean supported) {
+        hostSbsStrengthSupported = supported;
+    }
+    public static void setHostSbsStrengthResult(int result) { hostSbsStrengthResult = result; }
+    /** Strengths requested for {@code source}, in call order. */
+    public static List<Float> getHostSbsStrengthCalls(int source) {
+        List<Float> strengths = new ArrayList<>();
+        for (int[] call : hostSbsStrengthCalls) {
+            if (call[0] == source) {
+                strengths.add(Float.intBitsToFloat(call[1]));
+            }
+        }
+        return strengths;
+    }
+    public static int getHostSbsStrengthCallCount() { return hostSbsStrengthCalls.size(); }
 
     public static void setStreamGammaResult(int result) { streamGammaResult = result; streamGammaSupported = true; }
     public static int getStreamGammaCallCount() { return streamGammaCallCount; }
@@ -152,6 +172,15 @@ public class ShadowMoonBridge {
     }
 
     @Implementation
+    public static boolean isHostSbsStrengthSupported() { return hostSbsStrengthSupported; }
+
+    @Implementation
+    public static int sendHostSbsStrength(int source, float strength) {
+        hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength)});
+        return hostSbsStrengthResult;
+    }
+
+    @Implementation
     public static void sendSbsDebugDump() {
         sbsDebugDumpCallCount++;
     }
@@ -174,6 +203,9 @@ public class ShadowMoonBridge {
         streamGammaCallCount = 0;
         lastStreamGammaMode = 0;
         lastStreamGammaRequestId = 0;
+        hostSbsStrengthSupported = false;
+        hostSbsStrengthResult = 1;
+        hostSbsStrengthCalls.clear();
     }
 
     // stubbed methods used by code but not relevant to unit tests

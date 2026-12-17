@@ -11,6 +11,13 @@ final class ClientSbsGpuDisparityShaders {
     private static final int SCAN_LANES = 64;
     // One line uses at most 12 bytes per sample and 16 bytes per lane in shared memory.
     private static final int MAX_SCAN_LINE_LENGTH = 928;
+    /**
+     * The viewer's strength, read by the two programs that map raw depth to parallax. It takes
+     * the place of a compiled-in literal in the same product, so the default gives the same
+     * Float32 result: {@code 1.75 * 0.00375} rounds to one value whether a compiler folds it in
+     * single or double precision or the GPU multiplies it per sample.
+     */
+    private static final String POP_STRENGTH_UNIFORM = "uniform highp float uPopStrength;\n";
 
     private ClientSbsGpuDisparityShaders() {
     }
@@ -24,6 +31,7 @@ final class ClientSbsGpuDisparityShaders {
         return header(width, height, SCAN_LANES)
                 + "uniform highp sampler2D uDepthTexture;\n"
                 + "uniform highp sampler2D uProfileTexture;\n"
+                + POP_STRENGTH_UNIFORM
                 + rawV2CandidateFunctions()
                 + cooperativeScan(true);
     }
@@ -123,6 +131,7 @@ final class ClientSbsGpuDisparityShaders {
         return header(width, height)
                 + "uniform highp sampler2D uDepthTexture;\n"
                 + "uniform highp sampler2D uProfileTexture;\n"
+                + POP_STRENGTH_UNIFORM
                 + "layout(rgba32f, binding = 0) uniform writeonly highp image2D "
                 + "uEnvelopeScratch;\n"
                 + rawV2CandidateFunctions()
@@ -278,8 +287,7 @@ final class ClientSbsGpuDisparityShaders {
                 + "  if (isnan(rawDepth) || isinf(rawDepth)) return 0.0;\n"
                 + "  float coordinate = (rawDepth - zero) * inverseAmplitude;\n"
                 + "  if (isnan(coordinate) || isinf(coordinate)) return 0.0;\n"
-                + "  float requested = "
-                + floatLiteral(ClientSbsV2CoordinateContract.FIXED_POP_STRENGTH)
+                + "  float requested = uPopStrength"
                 + " * " + floatLiteral(ClientSbsV2CoordinateContract.PARALLAX_PER_POP)
                 + " * coordinate;\n"
                 + "  return boundDisplayParallax(requested);\n"

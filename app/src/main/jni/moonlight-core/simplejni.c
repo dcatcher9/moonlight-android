@@ -53,6 +53,22 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendStreamGamma(JNIEnv *env, jclass c
     return LiSendStreamGamma((uint8_t)mode, (uint32_t)requestId);
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsStrengthSupported(JNIEnv *env, jclass clazz) {
+    return LiIsHostSbsStrengthSupported() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsStrength(JNIEnv *env, jclass clazz,
+        jint source, jfloat strength) {
+    // Checked here because the cast below would fold an out-of-range source onto a valid one.
+    // The native sender refuses a non-finite or out-of-range strength and an unsupported host.
+    if (source < 0 || source > HOST_SBS_STRENGTH_SOURCE_GAME) {
+        return -1;
+    }
+    return LiSendHostSbsStrength((uint8_t)source, (float)strength);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsTelemetrySubscription(
         JNIEnv *env, jclass clazz, jboolean enabled, jboolean focused,

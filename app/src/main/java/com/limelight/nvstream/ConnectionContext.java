@@ -31,6 +31,7 @@ public class ConnectionContext {
     // Fresh authenticated serverinfo capability; also promises atomic presentation v2.
     public boolean gameProviderV1Supported;
     public boolean streamGammaV1Supported;
+    public boolean hostSbsStrengthV1Supported;
     public String expectedHostSessionId;
     public String hostSessionId;
     public boolean resumedHostSession;

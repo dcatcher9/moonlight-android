@@ -2,11 +2,16 @@ package com.limelight.sbs;
 
 /**
  * Model-independent linear-coordinate and source-time camera constants shared with Apollo. The
- * GPU depth and disparity shaders compile them in, and
+ * GPU depth and disparity shaders compile them in, except the pop strength, which the disparity
+ * shader reads as a uniform so the viewer can change it while streaming.
  * {@code tools/calibrate-zipdepth-v2-scale.py} reads {@link #COLLAPSE_ABS_EPSILON} from this file.
  */
 public final class ClientSbsV2CoordinateContract {
-    public static final float FIXED_POP_STRENGTH = 1.75f;
+    /** Strength the client uses until the viewer chooses another; also the host's default. */
+    public static final float DEFAULT_POP_STRENGTH = 1.75f;
+    /** Inclusive range of the viewer's strength; the host accepts the same range. */
+    public static final float MIN_POP_STRENGTH = 1.5f;
+    public static final float MAX_POP_STRENGTH = 2.5f;
     public static final float PARALLAX_PER_POP = 0.00375f;
     public static final float CONTAINER_LIMIT = 0.04f;
     public static final float COLLAPSE_ABS_EPSILON = 1.0e-6f;
@@ -15,5 +20,11 @@ public final class ClientSbsV2CoordinateContract {
     public static final long ADAPTIVE_MAX_TICK_GAP_US = 250_000L;
 
     private ClientSbsV2CoordinateContract() {
+    }
+
+    /** A finite strength inside the inclusive range. */
+    public static boolean isValidPopStrength(float strength) {
+        return Float.isFinite(strength)
+                && strength >= MIN_POP_STRENGTH && strength <= MAX_POP_STRENGTH;
     }
 }

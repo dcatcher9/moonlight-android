@@ -50,6 +50,7 @@ import com.limelight.ui.xrcontrols.AuthoredStereoModeState;
 import com.limelight.ui.xrcontrols.GameStereoSourceState;
 import com.limelight.ui.xrcontrols.AuthoredStereoModeState.MoviePictureFormat;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
+import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 import com.limelight.ui.xrcontrols.XrBitrateRecommendation;
 import com.limelight.sbs.HostSbsTelemetrySnapshot;
@@ -125,6 +126,15 @@ public class XrStreamPresenter {
 
         default void onUseSessionModeDefaultsRequested(PresentationMode mode,
                                                         ModeStreamQualityModel current) {
+        }
+
+        /**
+         * The viewer moved the 3D strength of Host AI 3D, Game 3D or Client AI 3D. The
+         * listener applies it to the running stream at once and saves it; it is not a staged
+         * setting. Returns true when the value was taken.
+         */
+        default boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
+            return false;
         }
 
         default void onPresentationModeCommitted(PresentationMode mode) {
@@ -233,6 +243,8 @@ public class XrStreamPresenter {
     private final EnumMap<PresentationMode, ModeStreamQualityModel> modeStreamQualityModels =
             new EnumMap<>(PresentationMode.class);
     private ClientSbsModeSettingsModel clientSbsModeSettingsModel;
+    /** The 3D strength of each mode that has one, as the mode options pane shows it. */
+    private StereoStrengthModel stereoStrengthModel = StereoStrengthModel.DEFAULTS;
     /** A requested setting still differs from the live connection. */
     private boolean reconnectPending;
     /** Whether applying that staged state must reconnect rather than change the stream live. */
@@ -774,6 +786,17 @@ public class XrStreamPresenter {
                     }
 
                     @Override
+                    public StereoStrengthModel stereoStrengthModel() {
+                        return stereoStrengthModel;
+                    }
+
+                    @Override
+                    public boolean onStereoStrengthSelected(PresentationMode mode,
+                                                            float strength) {
+                        return XrStreamPresenter.this.onStereoStrengthSelected(mode, strength);
+                    }
+
+                    @Override
                     public String modeLabel(PresentationMode mode) {
                         return XrStreamPresenter.this.modeLabel(mode);
                     }
@@ -1120,6 +1143,22 @@ public class XrStreamPresenter {
         dockController.updateDockVisibilityPolicy();
     }
 
+    /** Publishes the saved strengths and whether this host takes the two it applies. */
+    public void setStereoStrengthModel(StereoStrengthModel model) {
+        stereoStrengthModel = java.util.Objects.requireNonNull(model, "model");
+        modeOptionsPane.updateStereoStrengthView();
+    }
+
+    /** The slider moved: the listener applies and saves the value; nothing is staged. */
+    private boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
+        if (!sessionControlsEnabled || !stereoStrengthModel.isAdjustable(mode)
+                || !controlActionListener.onStereoStrengthSelected(mode, strength)) {
+            return false;
+        }
+        stereoStrengthModel = stereoStrengthModel.withStrength(mode, strength);
+        return true;
+    }
+
     /** Prevent late settings or mode-choice taps after stream teardown begins. */
     public void setSessionControlsEnabled(boolean enabled) {
         sessionControlsEnabled = enabled;
@@ -1149,6 +1188,7 @@ public class XrStreamPresenter {
         boolean enabled = settingsControlsEnabled();
         sessionSettingsPane.setChoiceGroupsAndDefaultsEnabled(enabled);
         modeOptionsPane.setModeControlsEnabled(enabled);
+        modeOptionsPane.updateStereoStrengthView();
         sessionSettingsPane.setBitrateControlsEnabled(enabled);
         modeOptionsPane.setModeDefaultsEnabled(enabled);
         modeOptionsPane.updateCinemaOptionsView();

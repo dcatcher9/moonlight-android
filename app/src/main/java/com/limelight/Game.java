@@ -271,6 +271,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 public void disconnectFromControls() {
                     disconnectFromXrControls();
                 }
+
+                @Override
+                public void applyClientStereoStrength(float strength) {
+                    if (streamContainer != null) {
+                        streamContainer.setClientSbsPopStrength(strength);
+                    }
+                }
             }, reconnectHandler);
     private final StreamNetworkMonitor streamNetwork = new StreamNetworkMonitor(
             this::runOnUiThread, new StreamNetworkMonitor.Listener() {
@@ -482,6 +489,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
 
         xrSessionSettingsController.setClientSbsPipelineContract(
                 streamContainer.getClientSbsPipelineContract());
+        // The renderer starts from the strength saved for Client AI 3D, whichever mode is first.
+        streamContainer.setClientSbsPopStrength(xrSessionSettingsController.getStereoStrength(
+                PresentationMode.CLIENT_SBS_AI));
         xrSessionSettingsController.setLiveVideoModeSupported(atomicPresentationV2Supported);
         presenter.setHostControlExtensionsSupported(hostSessionIdSupported);
         presenter.setAtomicPresentationV2Supported(atomicPresentationV2Supported);
@@ -524,6 +534,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 qualityModels, xrSessionSettingsController.getClientSbsModel(),
                 xrSessionSettingsController.hasPendingChanges(),
                 xrSessionSettingsController.autoChangesRequireReconnect());
+        presenter.setStereoStrengthModel(xrSessionSettingsController.getStereoStrengthModel(
+                xrSettingsApply.hostSbsStrengthSupport()));
         presenter.setSettingsRequestedPresentationMode(xrSettingsApply.forcedReconnect
                 ? xrSessionSettingsController.getSelectedMode() : null);
         presenter.setSettingsTransactionPending(xrSettingsApply.transactionPending());
@@ -3560,6 +3572,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         final boolean negotiatedGameProviderV1 = refreshGameProviderV1Support();
         final boolean negotiatedStreamGamma = conn != null && conn.isStreamGammaV1Supported()
                 && MoonBridge.isStreamGammaSupported();
+        // Serverinfo and the host's SDP must both advertise the strength message.
+        final boolean negotiatedHostSbsStrength = conn != null
+                && conn.isHostSbsStrengthV1Supported() && MoonBridge.isHostSbsStrengthSupported();
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3581,6 +3596,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                             negotiatedAtomicPresentationV2);
                     presenter.setGameProviderV1Supported(negotiatedGameProviderV1);
                 }
+                // Sends the saved Host AI 3D and Game 3D strengths before either mode can be
+                // entered on this connection.
+                xrSettingsApply.onConnectionStarted(negotiatedHostSbsStrength);
                 if (xrSessionSettingsController != null) {
                     xrSessionSettingsController.setLiveVideoModeSupported(
                             negotiatedAtomicPresentationV2);

@@ -215,6 +215,11 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     private final ClientSbsPerfStats perf = new ClientSbsPerfStats();
     private int gpuDepthTextureId;
     private int gpuProfileTextureId;
+    /** The viewer's Client AI 3D strength; written by the UI thread, read by the GL thread. */
+    private volatile float requestedPopStrength =
+            ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
+    /** Strength the published parallax field and warp maps were built with. GL thread only. */
+    private float appliedPopStrength = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     private int gpuParallaxTextureId;
     private boolean contractiveDisparityValid;
     private boolean gpuDepthActive;
@@ -248,6 +253,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
     }
 
     private SbsDepthTelemetrySnapshot toDepthTelemetry(DepthHealthState health) {
+        float popStrength = requestedPopStrength;
         if (!health.available) {
             return SbsDepthTelemetrySnapshot.unavailable(
                     health.readbackFailed
@@ -263,9 +269,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 depthTelemetryValidFields(),
                 runtimeFlags,
                 depthMapWidth, depthMapHeight, 0,
-                ClientSbsV2CoordinateContract.FIXED_POP_STRENGTH,
-                ClientSbsV2CoordinateContract.FIXED_POP_STRENGTH,
-                ClientSbsV2CoordinateContract.FIXED_POP_STRENGTH, Float.NaN,
+                popStrength, popStrength, popStrength, Float.NaN,
                 Float.NaN, Float.NaN, health.validFraction,
                 Float.NaN, health.incompleteRawFrames,
                 health.collapsedRawFrames, 0L);
@@ -632,6 +636,29 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
 
     public boolean isClientSbs() {
         return clientSbs;
+    }
+
+    /**
+     * Sets the Client AI 3D strength. The GL thread adopts it at its next draw and rebuilds the
+     * parallax field from the depth it already holds, so no new inference is needed. A value
+     * outside the contract's range is ignored.
+     */
+    public void setClientSbsPopStrength(float strength) {
+        if (!ClientSbsV2CoordinateContract.isValidPopStrength(strength)
+                || requestedPopStrength == strength) {
+            return;
+        }
+        requestedPopStrength = strength;
+        // Before EGL attaches, and outside Client SBS, the first draw of the next entry reads
+        // the new value; there is no render owner to wake and nothing on screen to rebuild.
+        if (!clientSbs || shuttingDown.get() || !outputSurfaceValidated) {
+            return;
+        }
+        try {
+            requestPriorityRender();
+        } catch (RuntimeException error) {
+            LimeLog.warning("Unable to request a Client SBS strength redraw: " + error);
+        }
     }
 
     /** Lightweight live status for the Client SBS options pane; reads one volatile string. */
@@ -1768,9 +1795,11 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             captureLatestFrameIfReady();
         }
 
+        // Kept out of the predicate below so that its stale-depth check always runs.
+        boolean strengthChanged = adoptRequestedPopStrength();
         if (!shouldSubmitClientSbsFrame(resultAdopted, matchedOutputPresented,
                 presentationCompletion.hasPending(),
-                shouldPresentCurrentFlatForStaleDepth(System.nanoTime()))) {
+                shouldPresentCurrentFlatForStaleDepth(System.nanoTime())) && !strengthChanged) {
             // A dirty request is only a wakeup. Without a new pair, a deadline, or an exact
             // presentation proof, rotating unchanged EGL buffers adds no current output.
             return;
@@ -1784,6 +1813,23 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
             scheduleCaptureAfterSwap(
                     currentClientSbsGeneration, outputSurfaceValidationEpoch);
         }
+    }
+
+    /**
+     * Adopts a strength the viewer changed since the last draw. The conditioned parallax and both
+     * warp maps are rebuilt from the retained raw depth and profile; depth, the adaptive camera
+     * and the reuse owner are untouched. Returns true when the pair on screen must be redrawn
+     * for it, which is the one draw this renderer submits without a newly adopted result.
+     */
+    private boolean adoptRequestedPopStrength() {
+        float requested = requestedPopStrength;
+        if (requested == appliedPopStrength) {
+            return false;
+        }
+        appliedPopStrength = requested;
+        contractiveDisparityValid = false;
+        warpMapValid = false;
+        return hasPresentableDepth();
     }
 
     static boolean shouldSubmitClientSbsFrame(boolean resultAdopted,
@@ -1904,7 +1950,7 @@ public class Stereo3DRenderer implements ClientSbsRenderSurface.FrameSubmissionR
                 // raw V2 conditioner. A client-only prefilter changes silhouettes and rounds the
                 // model field to half precision before subtracting the R32F adaptive zero.
                 gpuParallaxTextureId = disparityProcessor.process(
-                        gpuDepthTextureId, gpuProfileTextureId);
+                        gpuDepthTextureId, gpuProfileTextureId, appliedPopStrength);
                 contractiveDisparityValid = gpuParallaxTextureId != 0;
                 if (!contractiveDisparityValid) {
                     disableContractiveDisparity("processor published an empty field");

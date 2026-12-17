@@ -27,7 +27,10 @@ public class ClientSbsGpuDisparityShadersTest {
         assertTrue(verticalForward.contains("camera.z > 0.0"));
         assertTrue(verticalForward.contains("disparityCandidate(x, 0, camera.x, camera.z)"));
         assertTrue(verticalForward.contains("(rawDepth - zero) * inverseAmplitude"));
-        assertTrue(verticalForward.contains("1.75000000 * 0.00375000"));
+        assertTrue(verticalForward.contains("uniform highp float uPopStrength;"));
+        assertTrue(verticalForward.contains(
+                "float requested = uPopStrength * 0.00375000 * coordinate;"));
+        assertFalse(verticalForward.contains("1.75"));
         assertFalse(verticalForward.contains("uInverseRawCoordinateScale"));
         assertFalse(verticalForward.contains("hostV2Curve"));
         assertFalse(verticalForward.contains("pointwiseContainer"));
@@ -109,7 +112,7 @@ public class ClientSbsGpuDisparityShadersTest {
     public void linearCameraShiftPreservesAdmissibleReliefThroughConditioning() {
         float[][] first = new float[3][8];
         float[][] shifted = new float[3][8];
-        float gain = ClientSbsV2CoordinateContract.FIXED_POP_STRENGTH
+        float gain = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH
                 * ClientSbsV2CoordinateContract.PARALLAX_PER_POP;
         for (int y = 0; y < first.length; y++) {
             for (int x = 0; x < first[y].length; x++) {
@@ -135,6 +138,65 @@ public class ClientSbsGpuDisparityShadersTest {
                 }
             }
         }
+    }
+
+    @Test
+    public void strengthIsAUniformOfBothRawMappingProgramsAndOfNoOther() {
+        String[] mapping = {
+                ClientSbsGpuDisparityShaders.cooperativeVertical(672, 384),
+                ClientSbsGpuDisparityShaders.verticalForward(672, 384),
+        };
+        for (String shader : mapping) {
+            assertEquals(1, occurrences(shader, "uniform highp float uPopStrength;"));
+            assertEquals(1, occurrences(shader,
+                    "float requested = uPopStrength * 0.00375000 * coordinate;"));
+            // The former literal is gone, so no program holds a second, stale strength.
+            assertFalse(shader.contains("1.75"));
+        }
+        String[] others = {
+                ClientSbsGpuDisparityShaders.cooperativeHorizontal(672, 384),
+                ClientSbsGpuDisparityShaders.verticalFinish(672, 384),
+                ClientSbsGpuDisparityShaders.horizontalForward(672, 384),
+                ClientSbsGpuDisparityShaders.horizontalFinish(672, 384),
+        };
+        for (String shader : others) {
+            assertFalse(shader.contains("uPopStrength"));
+            assertFalse(shader.contains("1.75"));
+        }
+    }
+
+    /**
+     * The shader used to hold {@code 1.75000000 * 0.00375000 * coordinate}; it now multiplies
+     * the uniform, in the same left-to-right order. A GLSL compiler was free to fold the two
+     * literals in single or in double precision, or to leave the product to the GPU. All three
+     * give the same Float32 gain, so the default strength multiplies each coordinate by the
+     * value the former shader did.
+     */
+    @Test
+    public void defaultStrengthGivesTheSameFloat32GainAsTheFormerLiteral() {
+        float strength = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
+        float perPop = ClientSbsV2CoordinateContract.PARALLAX_PER_POP;
+        // Both literals as the shader text spelled them.
+        assertEquals(Float.floatToIntBits(1.75f),
+                Float.floatToIntBits(Float.parseFloat("1.75000000")));
+        assertEquals(Float.floatToIntBits(perPop),
+                Float.floatToIntBits(Float.parseFloat("0.00375000")));
+
+        int runtime = Float.floatToIntBits(strength * perPop);
+        int foldedInFloat = Float.floatToIntBits(1.75f * 0.00375f);
+        int foldedInDouble = Float.floatToIntBits((float) (1.75 * 0.00375));
+        assertEquals(foldedInFloat, runtime);
+        assertEquals(foldedInDouble, runtime);
+        // The decimal the product stands for is itself that same float.
+        assertEquals(runtime, Float.floatToIntBits(0.0065625f));
+    }
+
+    private static int occurrences(String text, String needle) {
+        int count = 0;
+        for (int at = text.indexOf(needle); at >= 0; at = text.indexOf(needle, at + 1)) {
+            count++;
+        }
+        return count;
     }
 
     @Test(expected = IllegalArgumentException.class)

@@ -9,7 +9,9 @@ import org.junit.Test;
 public class ClientSbsV2CoordinateContractTest {
     @Test
     public void constantsMatchContinuousHostCameraPolicy() {
-        assertEquals(1.75f, ClientSbsV2CoordinateContract.FIXED_POP_STRENGTH, 0.0f);
+        assertEquals(1.75f, ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH, 0.0f);
+        assertEquals(1.5f, ClientSbsV2CoordinateContract.MIN_POP_STRENGTH, 0.0f);
+        assertEquals(2.5f, ClientSbsV2CoordinateContract.MAX_POP_STRENGTH, 0.0f);
         assertEquals(0.00375f, ClientSbsV2CoordinateContract.PARALLAX_PER_POP, 0.0f);
         assertEquals(0.04f, ClientSbsV2CoordinateContract.CONTAINER_LIMIT, 0.0f);
         assertEquals(0.5f, ClientSbsV2CoordinateContract.ADAPTIVE_TIME_CONSTANT_SECONDS, 0.0f);
@@ -17,6 +19,18 @@ public class ClientSbsV2CoordinateContractTest {
                 ClientSbsV2CoordinateContract.ADAPTIVE_LOG_SCALE_RATE, 0.0f);
         assertEquals(250000L, ClientSbsV2CoordinateContract.ADAPTIVE_MAX_TICK_GAP_US);
         assertEquals(1.0e-6f, ClientSbsV2CoordinateContract.COLLAPSE_ABS_EPSILON, 0.0f);
+    }
+
+    @Test
+    public void popStrengthIsValidOnlyWhenFiniteAndInsideTheInclusiveRange() {
+        assertTrue(ClientSbsV2CoordinateContract.isValidPopStrength(1.5f));
+        assertTrue(ClientSbsV2CoordinateContract.isValidPopStrength(1.75f));
+        assertTrue(ClientSbsV2CoordinateContract.isValidPopStrength(2.5f));
+        assertFalse(ClientSbsV2CoordinateContract.isValidPopStrength(Math.nextDown(1.5f)));
+        assertFalse(ClientSbsV2CoordinateContract.isValidPopStrength(Math.nextUp(2.5f)));
+        assertFalse(ClientSbsV2CoordinateContract.isValidPopStrength(Float.NaN));
+        assertFalse(ClientSbsV2CoordinateContract.isValidPopStrength(Float.POSITIVE_INFINITY));
+        assertFalse(ClientSbsV2CoordinateContract.isValidPopStrength(-1.75f));
     }
 
     @Test

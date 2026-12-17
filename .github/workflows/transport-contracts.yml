@@ -29,6 +29,16 @@ jobs:
             app/src/test/native/StreamGammaControlTest.c "$core/src/ByteBuffer.c" \
             -pthread -o "$RUNNER_TEMP/stream-gamma-control-test"
           "$RUNNER_TEMP/stream-gamma-control-test"
+      - name: Compile native host SBS strength control contracts
+        shell: bash
+        run: |
+          core=app/src/main/jni/moonlight-core/moonlight-common-c
+          cc -std=c11 -O2 -flto -ffunction-sections -fdata-sections -Wl,--gc-sections \
+            -DLC_DEBUG -DHAS_SOCKLEN_T -D_POSIX_C_SOURCE=200809L \
+            -I "$core/src" -I "$core/reedsolomon" -I "$core/enet/include" \
+            app/src/test/native/HostSbsStrengthControlTest.c "$core/src/ByteBuffer.c" \
+            -pthread -o "$RUNNER_TEMP/host-sbs-strength-control-test"
+          "$RUNNER_TEMP/host-sbs-strength-control-test"
       - name: Compile packet negotiation and actual FEC recovery test
         shell: bash
         run: |

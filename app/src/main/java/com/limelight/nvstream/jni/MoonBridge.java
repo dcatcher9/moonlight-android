@@ -425,6 +425,17 @@ public class MoonBridge {
     public static native boolean isStreamGammaSupported();
     public static native int sendStreamGamma(int mode, int requestId);
 
+    /** True once the host's SDP advertised Host SBS strength v1 on an encrypted control stream. */
+    public static native boolean isHostSbsStrengthSupported();
+    /** Sources of {@link #sendHostSbsStrength}: whose strength the value is. */
+    public static final int HOST_SBS_STRENGTH_SOURCE_HOST_AI = 0;
+    public static final int HOST_SBS_STRENGTH_SOURCE_GAME = 1;
+    /**
+     * Sends one source's 3D strength (reliable 0x300E, no acknowledgement). Returns a positive
+     * value when queued; zero or negative for an unsupported host or a refused source or value.
+     */
+    public static native int sendHostSbsStrength(int source, float strength);
+
     public static synchronized long setupBridge(VideoDecoderRenderer videoRenderer, AudioRenderer audioRenderer, NvConnectionListener connectionListener) {
         long sessionId = ++nextBridgeSessionId;
         bridgeSession = new BridgeSession(sessionId, videoRenderer, audioRenderer, connectionListener);

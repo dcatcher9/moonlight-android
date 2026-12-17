@@ -152,7 +152,7 @@ for application placement and recovery behavior.
 
 Host AI 3D and Client AI 3D use the current Depth Coordinate V2 mapping, with different depth models
 and GPU pipelines. Client AI 3D calibrates each ZipDepth aspect graph to that shared coordinate and
-uses a fixed stereo strength. Its zero-disparity screen plane follows the arithmetic mean of
+uses the 3D strength set in its options. Its zero-disparity screen plane follows the arithmetic mean of
 the raw depth field, and its depth amplitude follows that field's robust range. The first usable
 depth sets both; afterwards they adapt continuously at bounded rates, so the plane moves smoothly
 when the content changes. Client AI 3D has no scene-cut detection.
@@ -203,7 +203,7 @@ views are available.
 | **Landscape and portrait source sizes** | Global Settings offers 36 presets, including desktop, ultrawide, phone, and tablet dimensions. In-session mode panes keep the six desktop/ultrawide sizes and their portrait counterparts, preserving other inherited sizes as Custom |
 | **Adaptive refresh behavior** | Selectable 30, 60, 72, 90, and 120 FPS ceilings; the live stream can follow a lower headset display rate and recover without changing the selected ceiling |
 | **Client GPU depth** | Original ZipDepth Base short-384 aspect graphs using a native LiteRT/OpenCL/GLES path—no NPU or CPU fallback |
-| **Stable scene geometry** | Calibrated raw-depth coordinates, fixed Client AI 3D strength, a screen plane held for each shot, and validity-checked reuse of geometry for similar content |
+| **Stable scene geometry** | Calibrated raw-depth coordinates, an adjustable Client AI 3D strength, a screen plane held for each shot, and validity-checked reuse of geometry for similar content |
 | **Sunshine 3D integration** | Session-scoped Virtual Display launches, negotiated resolution/FPS/HDR, Host AI 3D, application library, session resume/end controls, and clipboard sync |
 | **Virtual desktop focus** | The default virtual-display-only preference directs Windows apps to the streamed desktop and automatically keeps the shared cursor there when an approved AR display remains active |
 | **Moonlight input and audio** | Gamepad, mouse, keyboard, touchpad, rumble, stereo/5.1/7.1 audio, host-audio controls, and client loudness boost with a soft limiter |

@@ -6,14 +6,25 @@ import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.XrSessionSettingsController;
 import com.limelight.ui.PresentationMode;
 import com.limelight.ui.XrStreamPresenter;
+import com.limelight.ui.xrcontrols.HostSbsStrengthSender;
 import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
+import com.limelight.ui.xrcontrols.StereoStrength;
+import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
+
+import java.util.EnumMap;
+import java.util.EnumSet;
 
 /**
  * Receives the in-headset settings and presentation gestures from the presenter's control
  * listener, debounces them, and applies the staged result to the running stream: a reconnect,
  * a live stream-gamma request with its timeout, or a live stream-quality request.
+ *
+ * <p>The 3D strength of a mode takes none of those paths. A change goes straight to the
+ * headset's renderer (Client AI 3D) or to the host through that mode's
+ * {@link HostSbsStrengthSender} (Host AI 3D and Game 3D), and is saved a moment after the
+ * slider rests.</p>
  *
  * <p>Main-thread only, including every {@link #controlActionListener()} callback. The handler
  * is {@link Game}'s reconnect handler, so the debounce and gamma-timeout callbacks posted here
@@ -52,7 +63,13 @@ final class XrSettingsApplyCoordinator {
         void persistLastSuccessfulMode(PresentationMode mode);
 
         void disconnectFromControls();
+
+        /** Hands the Client AI 3D strength to the headset's renderer. */
+        void applyClientStereoStrength(float strength);
     }
+
+    /** How long the slider rests before its value is written to the session record. */
+    static final long STEREO_STRENGTH_SAVE_DELAY_MS = 400L;
 
     private final Host host;
     private final Handler handler;
@@ -62,6 +79,15 @@ final class XrSettingsApplyCoordinator {
     boolean forcedReconnect;
     private final Runnable autoApplyRunnable = this::process;
     private Runnable gammaTimeoutRunnable;
+    /** One sender for each mode whose strength the host applies; the host keeps them apart. */
+    private final EnumMap<PresentationMode, HostSbsStrengthSender> hostSbsStrength =
+            new EnumMap<>(PresentationMode.class);
+    private StereoStrengthModel.HostSupport hostSbsStrengthSupport =
+            StereoStrengthModel.HostSupport.UNKNOWN;
+    /** Modes whose strength changed since it was last written to the session record. */
+    private final EnumSet<PresentationMode> stereoStrengthSaveQueued =
+            EnumSet.noneOf(PresentationMode.class);
+    private final Runnable stereoStrengthSaveRunnable = this::saveQueuedStereoStrengths;
 
     private final XrStreamPresenter.ControlActionListener controlActionListener =
             new XrStreamPresenter.ControlActionListener() {
@@ -179,7 +205,35 @@ final class XrSettingsApplyCoordinator {
         }
 
         @Override
+        public boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
+            XrSessionSettingsController controller = host.settingsController();
+            if (controller == null || !StereoStrength.appliesTo(mode)
+                    || !Float.isFinite(strength)) {
+                return false;
+            }
+            if (!controller.setStereoStrength(mode, strength)) {
+                return true;
+            }
+            float selected = controller.getStereoStrength(mode);
+            HostSbsStrengthSender sender = hostSbsStrength.get(mode);
+            if (sender != null) {
+                sender.onStrengthChanged(selected);
+            } else {
+                host.applyClientStereoStrength(selected);
+            }
+            stereoStrengthSaveQueued.add(mode);
+            handler.removeCallbacks(stereoStrengthSaveRunnable);
+            handler.postDelayed(stereoStrengthSaveRunnable, STEREO_STRENGTH_SAVE_DELAY_MS);
+            return true;
+        }
+
+        @Override
         public void onPresentationModeCommitted(PresentationMode selected) {
+            HostSbsStrengthSender strengthSender = hostSbsStrength.get(selected);
+            if (strengthSender != null) {
+                // Not a settings transaction: the host keeps the strength apart from the mode.
+                strengthSender.onModeEntered();
+            }
             if (transactionPending()) return;
             forcedReconnect = false;
             selectPresentationMode(selected);
@@ -212,6 +266,32 @@ final class XrSettingsApplyCoordinator {
     XrSettingsApplyCoordinator(Host host, Handler handler) {
         this.host = host;
         this.handler = handler;
+        HostSbsStrengthSender.Scheduler scheduler = new HostSbsStrengthSender.Scheduler() {
+            @Override
+            public long uptimeMillis() {
+                return android.os.SystemClock.uptimeMillis();
+            }
+
+            @Override
+            public void postDelayed(Runnable action, long delayMillis) {
+                handler.postDelayed(action, delayMillis);
+            }
+
+            @Override
+            public void removeCallbacks(Runnable action) {
+                handler.removeCallbacks(action);
+            }
+        };
+        addHostSbsStrengthSender(PresentationMode.HOST_SBS_AI,
+                MoonBridge.HOST_SBS_STRENGTH_SOURCE_HOST_AI, scheduler);
+        addHostSbsStrengthSender(PresentationMode.GAME_3D,
+                MoonBridge.HOST_SBS_STRENGTH_SOURCE_GAME, scheduler);
+    }
+
+    private void addHostSbsStrengthSender(PresentationMode mode, int source,
+                                          HostSbsStrengthSender.Scheduler scheduler) {
+        hostSbsStrength.put(mode, new HostSbsStrengthSender(
+                strength -> MoonBridge.sendHostSbsStrength(source, strength) > 0, scheduler));
     }
 
     /** The presenter's control listener; every callback runs on the main thread. */
@@ -224,8 +304,51 @@ final class XrSettingsApplyCoordinator {
         host.refreshSettingsModels();
     }
 
+    /**
+     * The control stream is up. A host that takes the strength message receives the saved Host
+     * AI 3D and Game 3D values now, so whichever of those modes starts or is entered on this
+     * connection already has its value.
+     */
+    void onConnectionStarted(boolean supported) {
+        XrSessionSettingsController controller = host.settingsController();
+        hostSbsStrengthSupport = supported ? StereoStrengthModel.HostSupport.SUPPORTED
+                : StereoStrengthModel.HostSupport.UNSUPPORTED;
+        for (java.util.Map.Entry<PresentationMode, HostSbsStrengthSender> entry
+                : hostSbsStrength.entrySet()) {
+            entry.getValue().onConnectionStarted(supported && controller != null,
+                    controller != null ? controller.getStereoStrength(entry.getKey())
+                            : StereoStrength.DEFAULT);
+        }
+    }
+
+    /**
+     * Whether the connected host takes the Host AI 3D and Game 3D strengths; unknown between
+     * connections, so a reconnect does not report a capable host as lacking it.
+     */
+    StereoStrengthModel.HostSupport hostSbsStrengthSupport() {
+        return hostSbsStrengthSupport;
+    }
+
+    private void saveQueuedStereoStrengths() {
+        handler.removeCallbacks(stereoStrengthSaveRunnable);
+        XrSessionSettingsController controller = host.settingsController();
+        for (PresentationMode mode : stereoStrengthSaveQueued) {
+            if (controller == null || !controller.commitStereoStrength(mode)) {
+                // The record now belongs to another session; this stream keeps the value.
+                LimeLog.warning("XR: 3D strength for " + mode + " was not saved");
+            }
+        }
+        stereoStrengthSaveQueued.clear();
+    }
+
     /** Drops every queued or pending settings step when the connection stops. */
     void onConnectionStopping() {
+        // The handler's callbacks may be cleared with the connection, so save the strength now.
+        saveQueuedStereoStrengths();
+        hostSbsStrengthSupport = StereoStrengthModel.HostSupport.UNKNOWN;
+        for (HostSbsStrengthSender sender : hostSbsStrength.values()) {
+            sender.onConnectionStopped();
+        }
         handler.removeCallbacks(autoApplyRunnable);
         cancelGammaTimeout();
         autoApplyQueued = false;

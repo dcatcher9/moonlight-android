@@ -10,6 +10,8 @@ import com.limelight.preferences.session.SessionSettingsStore;
 import com.limelight.ui.xrcontrols.ClientSbsModeSettingsModel;
 import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
+import com.limelight.ui.xrcontrols.StereoStrength;
+import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 import com.limelight.ui.xrcontrols.XrBitrateRecommendation;
 import com.limelight.utils.ClientSbsPipelineContract;
@@ -83,6 +85,13 @@ public final class XrSessionSettingsController {
     private final EnumMap<PresentationMode,
             EnumMap<SessionSettingsModel.Key, SessionSettingsModel.Source>>
             appliedModeQualitySources =
+            new EnumMap<>(PresentationMode.class);
+
+    /**
+     * The 3D strength of each mode that has one. It is not part of the staged quality: a change
+     * applies to the running stream at once and is saved on its own, with no reconnect.
+     */
+    private final EnumMap<PresentationMode, Float> stereoStrengths =
             new EnumMap<>(PresentationMode.class);
 
     private final PresentationMode startupMode;
@@ -179,6 +188,9 @@ public final class XrSessionSettingsController {
             appliedModeQuality.put(mode, applied);
             pendingModeQuality.put(mode, new EnumMap<>(applied));
             appliedModeQualitySources.put(mode, sources);
+            if (StereoStrength.appliesTo(mode)) {
+                stereoStrengths.put(mode, readStereoStrength(snapshot.preferencesForMode(mode)));
+            }
         }
         startupMode = PresentationMode.safeStartupMode(startupModeOverride != null
                 ? startupModeOverride
@@ -662,6 +674,66 @@ public final class XrSessionSettingsController {
             }
         }
         return false;
+    }
+
+    /** The saved 3D strength of {@code mode}, which must be a mode that has one. */
+    public float getStereoStrength(PresentationMode mode) {
+        return requireStereoStrength(mode);
+    }
+
+    /** Every mode's strength for the options pane; the caller supplies the host capability. */
+    public StereoStrengthModel getStereoStrengthModel(
+            StereoStrengthModel.HostSupport hostSupport) {
+        return new StereoStrengthModel(stereoStrengths.get(PresentationMode.HOST_SBS_AI),
+                stereoStrengths.get(PresentationMode.GAME_3D),
+                stereoStrengths.get(PresentationMode.CLIENT_SBS_AI), hostSupport);
+    }
+
+    /**
+     * Records the viewer's strength for {@code mode}, moved onto the nearest step. Returns
+     * whether the value changed. The caller applies it to the stream and saves it with
+     * {@link #commitStereoStrength}.
+     */
+    public boolean setStereoStrength(PresentationMode mode, float strength) {
+        float current = requireStereoStrength(mode);
+        if (!Float.isFinite(strength)) {
+            throw new IllegalArgumentException("3D strength must be finite");
+        }
+        float next = StereoStrength.sanitize(strength);
+        if (next == current) {
+            return false;
+        }
+        stereoStrengths.put(mode, next);
+        return true;
+    }
+
+    /** Saves {@code mode}'s strength for this app on this PC, apart from any staged quality. */
+    public boolean commitStereoStrength(PresentationMode mode) {
+        float strength = requireStereoStrength(mode);
+        if (expectedLocalSessionId == null) {
+            return false;
+        }
+        return store.edit(pc, app, expectedLocalSessionId).setModeValue(mode,
+                StereoStrength.PREFERENCE_KEY, strength, StereoStrength.DEFAULT).commit();
+    }
+
+    private float requireStereoStrength(PresentationMode mode) {
+        Float strength = stereoStrengths.get(Objects.requireNonNull(mode, "mode"));
+        if (strength == null) {
+            throw new IllegalArgumentException(mode + " has no 3D strength");
+        }
+        return strength;
+    }
+
+    private static float readStereoStrength(SharedPreferences preferences) {
+        try {
+            return StereoStrength.sanitize(preferences.getFloat(
+                    StereoStrength.PREFERENCE_KEY, StereoStrength.DEFAULT));
+        }
+        catch (ClassCastException e) {
+            // A value of another type under this key is not a strength; start from the default.
+            return StereoStrength.DEFAULT;
+        }
     }
 
     public StreamGammaState getStreamGammaState() { return streamGammaState; }

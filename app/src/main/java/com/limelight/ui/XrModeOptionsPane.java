@@ -23,6 +23,8 @@ import com.limelight.preferences.XrChoiceGroup;
 import com.limelight.ui.xrcontrols.ClientSbsModeSettingsModel;
 import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
+import com.limelight.ui.xrcontrols.StereoStrength;
+import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 import com.limelight.ui.xrcontrols.XrBitrateControl;
 import com.limelight.ui.xrcontrols.XrBitrateRecommendation;
@@ -30,6 +32,7 @@ import com.limelight.ui.xrcontrols.XrControlPanelLayout;
 import com.limelight.ui.xrcontrols.XrControlUiState;
 import com.limelight.ui.xrcontrols.XrResolutionSelector;
 import com.limelight.ui.xrcontrols.XrSegmentedLadder;
+import com.limelight.ui.xrcontrols.XrStrengthControl;
 
 import java.util.EnumMap;
 import java.util.List;
@@ -68,6 +71,11 @@ final class XrModeOptionsPane {
         boolean liveQualityTransactionBusy();
 
         ClientSbsModeSettingsModel clientSbsModeSettingsModel();
+
+        StereoStrengthModel stereoStrengthModel();
+
+        /** Applies and saves a strength the viewer chose; returns true when it was taken. */
+        boolean onStereoStrengthSelected(PresentationMode mode, float strength);
 
         String modeLabel(PresentationMode mode);
 
@@ -165,6 +173,10 @@ final class XrModeOptionsPane {
     private XrChoiceGroup moviePictureFormatChoiceGroup;
     private TextView gameSourceStatusView;
     private TextView gameSourceDetailView;
+    private XrStrengthControl stereoStrengthControl;
+    private TextView stereoStrengthHintView;
+    /** String resource the hint shows; a change can alter the card's height. */
+    private int stereoStrengthHintText;
 
     float heightMeters() {
         return modeOptionsHeightMeters;
@@ -301,6 +313,9 @@ final class XrModeOptionsPane {
             gameSourceDetailView = controlText(activity.getString(host.gameSourceDetailText()),
                     R.dimen.xr_text_emphasis, paletteColor(R.color.xr_text_secondary));
             sourceCard.addView(gameSourceDetailView);
+        }
+        if (StereoStrength.appliesTo(mode)) {
+            addStereoStrengthOptions(root, mode);
         }
 
         TextView qualityHeading = controlText(
@@ -662,6 +677,56 @@ final class XrModeOptionsPane {
         card.addView(moviePictureFormatChoiceGroup);
     }
 
+    /**
+     * The 3D strength card of Host AI 3D, Game 3D and Client AI 3D. Each mode shows its own
+     * saved value; moving the slider changes the running stream at once, with nothing to apply.
+     */
+    private void addStereoStrengthOptions(LinearLayout root, PresentationMode mode) {
+        LinearLayout card = createModeSourceCard(root,
+                activity.getString(R.string.xr_stereo_strength_title));
+        stereoStrengthControl = new XrStrengthControl(activity);
+        stereoStrengthControl.setOnStrengthChangedListener(
+                strength -> host.onStereoStrengthSelected(mode, strength));
+        card.addView(stereoStrengthControl, new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT));
+        stereoStrengthHintView = controlText("", R.dimen.xr_text_emphasis,
+                paletteColor(R.color.xr_text_secondary));
+        stereoStrengthHintView.setPadding(0, dimen(R.dimen.xr_space_sm), 0, 0);
+        card.addView(stereoStrengthHintView);
+        updateStereoStrengthView();
+    }
+
+    /**
+     * Refreshes the strength card from the presenter's model. The slider stays usable during a
+     * settings transaction, because the strength is not part of one; it is disabled only when
+     * the session controls are, or while the host is not known to take a value it applies. The
+     * reason is shown only for a connected host that lacks the capability, not between
+     * connections.
+     */
+    void updateStereoStrengthView() {
+        PresentationMode mode = renderedModeOptionsMode;
+        if (stereoStrengthControl == null || mode == null) {
+            return;
+        }
+        StereoStrengthModel model = host.stereoStrengthModel();
+        boolean adjustable = model.isAdjustable(mode);
+        stereoStrengthControl.setStrength(model.strengthFor(mode));
+        stereoStrengthControl.setEnabled(adjustable && host.sessionControlsEnabled());
+        boolean refused = model.isRefusedByHost(mode);
+        int hint = refused ? R.string.xr_stereo_strength_host_unsupported
+                : mode == PresentationMode.HOST_SBS_AI ? R.string.xr_stereo_strength_host_hint
+                : mode == PresentationMode.GAME_3D ? R.string.xr_stereo_strength_game_hint
+                : R.string.xr_stereo_strength_client_hint;
+        if (hint != stereoStrengthHintText) {
+            stereoStrengthHintText = hint;
+            stereoStrengthHintView.setText(hint);
+            stereoStrengthHintView.setTextColor(paletteColor(refused
+                    ? R.color.xr_status_warn : R.color.xr_text_secondary));
+            scheduleModeOptionsPanelFit();
+        }
+    }
+
     /** Movie interpretation changes need a ready stream and no transaction in flight. */
     private boolean moviePictureFormatEnabled(boolean controlsEnabled) {
         return controlsEnabled && host.streamPresentationReady()
@@ -672,6 +737,9 @@ final class XrModeOptionsPane {
         moviePictureFormatChoiceGroup = null;
         gameSourceStatusView = null;
         gameSourceDetailView = null;
+        stereoStrengthControl = null;
+        stereoStrengthHintView = null;
+        stereoStrengthHintText = 0;
         cinemaEnvironmentChoiceGroup = null;
         cinemaActionButton = null;
         renderedModeOptionsMode = null;
@@ -734,6 +802,7 @@ final class XrModeOptionsPane {
         if (mode == PresentationMode.CLIENT_SBS_AI) {
             updateClientSbsOptionsView();
         }
+        updateStereoStrengthView();
         scheduleModeOptionsPanelFit();
     }
 

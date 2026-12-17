@@ -897,6 +897,13 @@ public class NvHTTP {
         return authenticated && "1".equals(getXmlString(serverInfo, "StreamGammaV1Supported", false));
     }
 
+    /** Whether the host applies the client's Host AI 3D and Game 3D strength control message. */
+    public static boolean isHostSbsStrengthV1Supported(String serverInfo, boolean authenticated)
+            throws XmlPullParserException, IOException {
+        return authenticated
+                && "1".equals(getXmlString(serverInfo, "HostSbsStrengthV1Supported", false));
+    }
+
     static String streamGammaQuery(StreamConfiguration configuration, boolean supported) {
         return supported ? "&streamGamma=" + configuration.getStreamGamma().wireValue : "";
     }

@@ -15,9 +15,9 @@ import com.limelight.LimeLog;
  *
  * <p>The depth processor publishes the adaptive raw zero and inverse amplitude, using the
  * separately qualified ZipDepth graph scale as its amplitude floor. This processor maps that
- * coordinate linearly with fixed pop, applies an independent signed display bound, then builds
- * vertical upper/lower Lipschitz envelopes and a horizontal least majorant for one unique inverse.
- * </p>
+ * coordinate linearly with the viewer's pop strength, applies an independent signed display
+ * bound, then builds vertical upper/lower Lipschitz envelopes and a horizontal least majorant
+ * for one unique inverse.</p>
  *
  * <p>For production fields, one workgroup conditions each line using a prefix scan over chunk
  * endpoints. The two dispatches preserve the serial Float32 recurrence. Larger fields use the
@@ -40,6 +40,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     private int envelopeTexture;
     private int verticalTexture;
     private int finalTexture;
+    private int popStrengthUniform = -1;
     private boolean validateDispatches = true;
     private boolean released;
 
@@ -81,11 +82,15 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     /**
      * Submits the complete conditioner and returns its linearly sampled R32F output texture.
      * Commands remain asynchronous and ordered in the caller's current renderer context.
+     * {@code popStrength} is a uniform of the first pass, so a new value needs no new program.
      */
-    public int process(int depthTexture, int profileTexture) {
+    public int process(int depthTexture, int profileTexture, float popStrength) {
         assertOwnerContext();
         if (depthTexture == 0 || profileTexture == 0) {
             throw new IllegalArgumentException("Depth and profile textures must be valid");
+        }
+        if (!ClientSbsV2CoordinateContract.isValidPopStrength(popStrength)) {
+            throw new IllegalArgumentException("Pop strength is outside its range");
         }
 
         if (validateDispatches) {
@@ -93,6 +98,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         }
         try {
             GLES20.glUseProgram(verticalProgram);
+            GLES20.glUniform1f(popStrengthUniform, popStrength);
             bindTexture(0, depthTexture);
             bindTexture(1, profileTexture);
             if (cooperativeScan) {
@@ -194,6 +200,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         // the current adaptive zero and inverse amplitude together with its readiness bit.
         setSampler(verticalProgram, "uDepthTexture", 0);
         setSampler(verticalProgram, "uProfileTexture", 1);
+        popStrengthUniform = requiredUniform(verticalProgram, "uPopStrength");
         setSampler(horizontalProgram, "uVerticalConditioned", 0);
         if (!cooperativeScan) {
             setSampler(verticalFinishProgram, "uEnvelopeScratch", 0);
@@ -231,9 +238,12 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
     }
 
     private static void setSampler(int program, String name, int unit) {
-        int uniform = ClientSbsGlCompute.requiredUniform(program, name,
+        GLES31.glProgramUniform1i(program, requiredUniform(program, name), unit);
+    }
+
+    private static int requiredUniform(int program, String name) {
+        return ClientSbsGlCompute.requiredUniform(program, name,
                 "Required disparity uniform was optimized out: ");
-        GLES31.glProgramUniform1i(program, uniform, unit);
     }
 
     private int getInteger(int name) {
@@ -264,6 +274,7 @@ public final class ClientSbsGpuDisparityProcessor implements AutoCloseable {
         verticalFinishProgram = 0;
         horizontalProgram = 0;
         horizontalFinishProgram = 0;
+        popStrengthUniform = -1;
         envelopeTexture = 0;
         verticalTexture = 0;
         finalTexture = 0;

@@ -17,6 +17,7 @@ import com.limelight.Game;
 import com.limelight.LimeLog;
 import com.limelight.binding.video.DecodedSourceIdentityTracker;
 import com.limelight.preferences.PreferenceConfiguration;
+import com.limelight.sbs.ClientSbsV2CoordinateContract;
 import com.limelight.utils.ClientSbsPerformanceSnapshot;
 import com.limelight.utils.ClientSbsPipelineContract;
 import com.limelight.utils.Stereo3DRenderer;
@@ -120,6 +121,7 @@ public class StreamContainer extends FrameLayout {
     // own thread for a pause or close request and posts the acknowledgement here; that posted
     // callback checks this flag, so it cannot rebind the decoder to an already-disposed XR surface.
     private volatile boolean mDestroyed = false;
+    private float mClientSbsPopStrength = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     private boolean mStereoRendererDestroyed;
     private boolean mStereoRendererDestroyStarted;
     private boolean mContainerCleanupPending;
@@ -146,6 +148,20 @@ public class StreamContainer extends FrameLayout {
             }
             mStereoRenderer.setClientSbs(enabled);
             updateClientSbsPerformanceSampling();
+        }
+    }
+
+    /**
+     * Sets the Client AI 3D strength. The value is retained here before the renderer exists and
+     * handed to it when it is created; a running renderer applies it at its next draw.
+     */
+    public void setClientSbsPopStrength(float strength) {
+        if (!ClientSbsV2CoordinateContract.isValidPopStrength(strength)) {
+            return;
+        }
+        mClientSbsPopStrength = strength;
+        if (mStereoRenderer != null) {
+            mStereoRenderer.setClientSbsPopStrength(strength);
         }
     }
 
@@ -350,6 +366,7 @@ public class StreamContainer extends FrameLayout {
                 }
             }, context, prefConfig, false);
             mStereoRenderer.setDecodedSourceIdentityTracker(mDecodedSourceIdentityTracker);
+            mStereoRenderer.setClientSbsPopStrength(mClientSbsPopStrength);
             updateClientSbsPerformanceSampling();
             // Client SBS renders into a negotiated-size packed XR compositor surface, which is
             // unrelated to this view's on-screen size. Tell the renderer both dimensions explicitly.
