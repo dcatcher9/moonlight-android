@@ -79,9 +79,9 @@ public final class Stereo3DRendererPopStrengthTest {
     }
 
     @Test
-    public void aNewRendererUsesTheFormerConstant() {
-        assertEquals(1.75f, requested(), 0.0f);
-        assertEquals(1.75f, applied(), 0.0f);
+    public void aNewRendererUsesTheLiveDefault() {
+        assertEquals(2.0f, requested(), 0.0f);
+        assertEquals(2.0f, applied(), 0.0f);
         // Nothing changed, so the first draw neither rebuilds geometry nor forces a present.
         ReflectionHelpers.setField(renderer, "contractiveDisparityValid", true);
         ReflectionHelpers.setField(renderer, "warpMapValid", true);
@@ -92,9 +92,9 @@ public final class Stereo3DRendererPopStrengthTest {
 
     @Test
     public void aStrengthSetOutsideClientSbsIsKeptForTheNextEntryWithoutWakingTheGlThread() {
-        renderer.setClientSbsPopStrength(2.0f);
+        renderer.setClientSbsPopStrength(2.3f);
 
-        assertEquals(2.0f, requested(), 0.0f);
+        assertEquals(2.3f, requested(), 0.0f);
         verify(surface, never()).requestRender();
     }
 
@@ -103,8 +103,8 @@ public final class Stereo3DRendererPopStrengthTest {
         ReflectionHelpers.setField(renderer, "clientSbs", true);
         ReflectionHelpers.setField(renderer, "outputSurfaceValidated", true);
 
-        renderer.setClientSbsPopStrength(2.0f);
-        renderer.setClientSbsPopStrength(2.0f);
+        renderer.setClientSbsPopStrength(2.3f);
+        renderer.setClientSbsPopStrength(2.3f);
 
         verify(surface, times(1)).requestRender();
         renderer.setClientSbsPopStrength(2.05f);
@@ -113,15 +113,15 @@ public final class Stereo3DRendererPopStrengthTest {
 
     @Test
     public void valuesOutsideTheContractAreIgnored() {
-        for (float bad : new float[] {Float.NaN, Float.POSITIVE_INFINITY, 0.0f, 1.49f, 2.51f,
+        for (float bad : new float[] {Float.NaN, Float.POSITIVE_INFINITY, 0.0f, 1.49f, 3.51f,
                 -1.75f}) {
             renderer.setClientSbsPopStrength(bad);
-            assertEquals(1.75f, requested(), 0.0f);
+            assertEquals(2.0f, requested(), 0.0f);
         }
         renderer.setClientSbsPopStrength(ClientSbsV2CoordinateContract.MIN_POP_STRENGTH);
         assertEquals(1.5f, requested(), 0.0f);
         renderer.setClientSbsPopStrength(ClientSbsV2CoordinateContract.MAX_POP_STRENGTH);
-        assertEquals(2.5f, requested(), 0.0f);
+        assertEquals(3.5f, requested(), 0.0f);
     }
 
     @Test

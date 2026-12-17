@@ -106,10 +106,11 @@ public class HostSbsStrengthSenderTest {
         sender.onConnectionStarted(true, 1.75f);
         scheduler.advance(1_000L);
 
-        // Twenty steps in 100 ms: the first goes out, the rest wait for one message.
-        for (int step = 1; step <= 20; step++) {
+        // Cross the entire bar within one send interval.
+        long stepMillis = (HostSbsStrengthSender.MIN_SEND_INTERVAL_MS - 1) / StereoStrength.STEP_COUNT;
+        for (int step = 1; step <= StereoStrength.STEP_COUNT; step++) {
             sender.onStrengthChanged(StereoStrength.fromStep(step));
-            scheduler.advance(5L);
+            scheduler.advance(stepMillis);
         }
         assertEquals(Arrays.asList(1.75f, StereoStrength.fromStep(1)), sent);
 

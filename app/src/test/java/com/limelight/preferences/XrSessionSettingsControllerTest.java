@@ -2062,10 +2062,10 @@ public final class XrSessionSettingsControllerTest {
             PresentationMode.CLIENT_SBS_AI};
 
     @Test
-    public void stereoStrengthDefaultsToTheFormerConstantInEveryModeThatHasOne() {
+    public void stereoStrengthDefaultsToTwoInEverySupportedMode() {
         XrSessionSettingsController controller = controller();
         for (PresentationMode mode : STRENGTH_MODES) {
-            assertEquals(1.75f, controller.getStereoStrength(mode), 0.0f);
+            assertEquals(2.0f, controller.getStereoStrength(mode), 0.0f);
         }
         assertThrows(IllegalArgumentException.class,
                 () -> controller.getStereoStrength(PresentationMode.NORMAL));
@@ -2085,7 +2085,7 @@ public final class XrSessionSettingsControllerTest {
         // The same step again is not a change.
         assertFalse(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 1.79f));
         assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 9.0f));
-        assertEquals(2.5f, controller.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
+        assertEquals(3.5f, controller.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
         assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 0.0f));
         assertEquals(1.5f, controller.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
         assertThrows(IllegalArgumentException.class,
@@ -2096,7 +2096,7 @@ public final class XrSessionSettingsControllerTest {
     @Test
     public void eachModeKeepsItsOwnStereoStrengthAcrossANewSessionOfTheSameApp() {
         XrSessionSettingsController controller = controller();
-        assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 2.0f));
+        assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 3.5f));
         assertTrue(controller.setStereoStrength(PresentationMode.GAME_3D, 1.6f));
         assertTrue(controller.setStereoStrength(PresentationMode.CLIENT_SBS_AI, 2.45f));
         for (PresentationMode mode : STRENGTH_MODES) {
@@ -2111,12 +2111,12 @@ public final class XrSessionSettingsControllerTest {
         assertTrue(store.startNewSession(pc, app, "new-host-session", 2L));
         XrSessionSettingsController fresh = controller();
 
-        assertEquals(2.0f, fresh.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
+        assertEquals(3.5f, fresh.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
         assertEquals(1.6f, fresh.getStereoStrength(PresentationMode.GAME_3D), 0.0f);
         assertEquals(2.45f, fresh.getStereoStrength(PresentationMode.CLIENT_SBS_AI), 0.0f);
         com.limelight.ui.xrcontrols.StereoStrengthModel model = fresh.getStereoStrengthModel(
                 com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.SUPPORTED);
-        assertEquals(2.0f, model.hostStrength, 0.0f);
+        assertEquals(3.5f, model.hostStrength, 0.0f);
         assertEquals(1.6f, model.gameStrength, 0.0f);
         assertEquals(2.45f, model.clientStrength, 0.0f);
         assertTrue(model.isAdjustable(PresentationMode.HOST_SBS_AI));
@@ -2137,23 +2137,23 @@ public final class XrSessionSettingsControllerTest {
         assertTrue(controller.commitPending());
 
         assertEquals(2.2f, controller().getStereoStrength(PresentationMode.CLIENT_SBS_AI), 0.0f);
-        assertEquals(1.75f, controller().getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
+        assertEquals(2.0f, controller().getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
     }
 
     @Test
     public void returningAStrengthToTheDefaultRemovesItsSavedOverride() {
         XrSessionSettingsController controller = controller();
-        assertTrue(controller.setStereoStrength(PresentationMode.GAME_3D, 2.0f));
+        assertTrue(controller.setStereoStrength(PresentationMode.GAME_3D, 1.75f));
         assertTrue(controller.commitStereoStrength(PresentationMode.GAME_3D));
         assertTrue(store.snapshot(pc, globals).isModeOverridden(PresentationMode.GAME_3D,
                 com.limelight.ui.xrcontrols.StereoStrength.PREFERENCE_KEY));
 
-        assertTrue(controller.setStereoStrength(PresentationMode.GAME_3D, 1.75f));
+        assertTrue(controller.setStereoStrength(PresentationMode.GAME_3D, 2.0f));
         assertTrue(controller.commitStereoStrength(PresentationMode.GAME_3D));
 
         assertFalse(store.snapshot(pc, globals).isModeOverridden(PresentationMode.GAME_3D,
                 com.limelight.ui.xrcontrols.StereoStrength.PREFERENCE_KEY));
-        assertEquals(1.75f, controller().getStereoStrength(PresentationMode.GAME_3D), 0.0f);
+        assertEquals(2.0f, controller().getStereoStrength(PresentationMode.GAME_3D), 0.0f);
     }
 
     @Test
@@ -2168,7 +2168,7 @@ public final class XrSessionSettingsControllerTest {
         XrSessionSettingsController other = new XrSessionSettingsController(
                 store, pc, otherApp, globals, store.snapshot(pc, globals));
 
-        assertEquals(1.75f, other.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
+        assertEquals(2.0f, other.getStereoStrength(PresentationMode.HOST_SBS_AI), 0.0f);
         // The first controller no longer owns the PC's session record, so it cannot write.
         assertTrue(controller.setStereoStrength(PresentationMode.HOST_SBS_AI, 2.4f));
         assertFalse(controller.commitStereoStrength(PresentationMode.HOST_SBS_AI));

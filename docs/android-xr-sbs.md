@@ -202,8 +202,8 @@ Reconnect and later launches of the same app on the same PC restore the desired 
 launch/resume. Every new connection still requires fresh host confirmation before reporting it active.
 
 **3D strength** is the one depth setting the viewer has, and only in Host AI 3D, Game 3D and Client
-AI 3D; 2D and Movie 3D have none. Each of the three modes keeps its own value, from 1.5 to 2.5 in
-steps of 0.05 with a default of 1.75, saved for each app on each paired PC with that mode's other
+AI 3D; 2D and Movie 3D have none. Each of the three modes keeps its own value, from 1.5 to 3.5 in
+steps of 0.05 with a default of 2.0, saved for each app on each paired PC with that mode's other
 settings. It has no global default and is not a staged setting: moving the slider in the mode's
 options pane changes the running stream at once, with no Apply and no reconnect, and the value is
 saved a moment after the slider rests. `ClientSbsV2CoordinateContract` owns the range and
@@ -212,8 +212,9 @@ saved a moment after the slider rests. `ClientSbsV2CoordinateContract` owns the 
 - The headset applies the Client AI 3D value itself, on every host
   ([Depth Coordinate V2](#adaptive-client-sbs-depth-coordinate-v2)).
 - The host applies the other two. The Host AI 3D value is the strength of the host's conversion.
-  The Game 3D value scales the strength set in the game's ReShade Sunshine 3D panel by
-  `value / 1.75`, so the default leaves the game's own strength as it is.
+  For ReShade exports the Game 3D value scales the game's own strength by `value / 1.75`,
+  so 1.75 leaves it unchanged and the default 2.0 adds about 14% before clamping.
+  Text games using host depth take the Game 3D value directly.
 
 The host-applied values require fresh authenticated `HostSbsStrengthV1Supported=1` serverinfo plus
 the host's SDP `x-ss-video.hostSbsStrengthVersion:1`; the client sends no SDP attribute and no
@@ -776,7 +777,7 @@ coordinate structure and the Host/Game slope-conditioning and inverse-warp desig
 normalized P2/P98 stretch, subject recentering, Bestv2 polynomial, shot-latched camera,
 nonlinear far/near curve, soft fourth-root container, and adaptive pop do not participate in
 reprojection. Pop is the viewer's Client AI 3D strength: a uniform of the first conditioning
-pass, so a change needs no new program, and at the default it multiplies each coordinate by the
+pass, so a change needs no new program, and at 1.75 it multiplies each coordinate by the
 same Float32 value the former compiled-in constant did. Do not reintroduce convergence, balance,
 movie-mode, zero-plane, or legacy geometry controls.
 
@@ -1523,8 +1524,9 @@ stream restart.
 2D and Host AI rows also show their presentation/source status. Client AI adds only its fixed
 ZipDepth identity, resolution-derived aspect bucket, and live GPU backend status; it has no model
 selector, convergence, balance, or depth-inference cadence controls. Host AI, Game and Client AI
-each show a [3D strength](#shared-stream-behavior) card above the quality rows: a seek bar with a
-step button at each end for the exact adjustment a gaze-and-pinch drag cannot give. It stays
+each show a [3D strength](#shared-stream-behavior) card above the quality rows. The seek bar has
+a 48 × 56 dp grip in an 80 dp tall touch area and a step button at each end for fine adjustments.
+**Default** restores 2.00 for the open mode and clears its saved override. The slider stays
 usable during a settings transaction, because the strength is not part of one.
 Game's card identifies
 ReShade or a compatible provider and reflects host-confirmed source status, without a provider

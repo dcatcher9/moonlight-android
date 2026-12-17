@@ -8,10 +8,10 @@ package com.limelight.sbs;
  */
 public final class ClientSbsV2CoordinateContract {
     /** Strength the client uses until the viewer chooses another; also the host's default. */
-    public static final float DEFAULT_POP_STRENGTH = 1.75f;
+    public static final float DEFAULT_POP_STRENGTH = 2.0f;
     /** Inclusive range of the viewer's strength; the host accepts the same range. */
     public static final float MIN_POP_STRENGTH = 1.5f;
-    public static final float MAX_POP_STRENGTH = 2.5f;
+    public static final float MAX_POP_STRENGTH = 3.5f;
     public static final float PARALLAX_PER_POP = 0.00375f;
     public static final float CONTAINER_LIMIT = 0.04f;
     public static final float COLLAPSE_ABS_EPSILON = 1.0e-6f;

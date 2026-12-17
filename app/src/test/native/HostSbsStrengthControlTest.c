@@ -67,24 +67,24 @@ int main(void) {
     HostSbsStrengthVersion = 1;
 
     // Body: u8 version = 1, u8 source, u16 reserved = 0, float32 little-endian strength.
-    const uint8_t hostDefault[] = {1, 0, 0, 0, 0x00, 0x00, 0xE0, 0x3F};  // 1.75
-    const uint8_t gameDefault[] = {1, 1, 0, 0, 0x00, 0x00, 0xE0, 0x3F};  // 1.75
+    const uint8_t hostDefault[] = {1, 0, 0, 0, 0x00, 0x00, 0x00, 0x40};  // 2.0
+    const uint8_t gameDefault[] = {1, 1, 0, 0, 0x00, 0x00, 0x00, 0x40};  // 2.0
     const uint8_t hostMinimum[] = {1, 0, 0, 0, 0x00, 0x00, 0xC0, 0x3F};  // 1.5
-    const uint8_t gameMaximum[] = {1, 1, 0, 0, 0x00, 0x00, 0x20, 0x40};  // 2.5
+    const uint8_t gameMaximum[] = {1, 1, 0, 0, 0x00, 0x00, 0x60, 0x40};  // 3.5
     const uint8_t gameStep[] = {1, 1, 0, 0, 0x66, 0x66, 0xE6, 0x3F};     // 1.8f
     assert(HOST_SBS_STRENGTH_SOURCE_HOST_AI == 0 && HOST_SBS_STRENGTH_SOURCE_GAME == 1);
-    expectRequest(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 1.75f, hostDefault);
-    expectRequest(HOST_SBS_STRENGTH_SOURCE_GAME, 1.75f, gameDefault);
+    expectRequest(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 2.0f, hostDefault);
+    expectRequest(HOST_SBS_STRENGTH_SOURCE_GAME, 2.0f, gameDefault);
     expectRequest(HOST_SBS_STRENGTH_SOURCE_HOST_AI, HOST_SBS_STRENGTH_MIN, hostMinimum);
     expectRequest(HOST_SBS_STRENGTH_SOURCE_GAME, HOST_SBS_STRENGTH_MAX, gameMaximum);
     expectRequest(HOST_SBS_STRENGTH_SOURCE_GAME, 1.8f, gameStep);
 
-    // Refused: an unknown source, and a strength that is not finite or outside 1.5..2.5.
+    // Refused: an unknown source, and a strength that is not finite or outside 1.5..3.5.
     int before = sends;
     assert(LiSendHostSbsStrength(2, 1.75f) == -1);
     assert(LiSendHostSbsStrength(255, 1.75f) == -1);
     const float refused[] = {NAN, INFINITY, -INFINITY, 0.0f, -1.75f,
-                             1.4999999f, 2.5000002f, 100.0f};
+                             1.4999999f, 3.5000002f, 100.0f};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); i++) {
         assert(LiSendHostSbsStrength(HOST_SBS_STRENGTH_SOURCE_HOST_AI, refused[i]) == -1);
         assert(LiSendHostSbsStrength(HOST_SBS_STRENGTH_SOURCE_GAME, refused[i]) == -1);

@@ -129,8 +129,8 @@ public final class XrStereoStrengthPaneTest {
     }
 
     @Test
-    public void theDefaultModelShowsTheFormerConstant() {
-        assertEquals(1.75f, open(PresentationMode.CLIENT_SBS_AI).getStrength(), 0.0f);
+    public void theDefaultModelShowsTwo() {
+        assertEquals(2.0f, open(PresentationMode.CLIENT_SBS_AI).getStrength(), 0.0f);
     }
 
     @Test

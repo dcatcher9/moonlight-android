@@ -13,7 +13,7 @@ final class ClientSbsGpuDisparityShaders {
     private static final int MAX_SCAN_LINE_LENGTH = 928;
     /**
      * The viewer's strength, read by the two programs that map raw depth to parallax. It takes
-     * the place of a compiled-in literal in the same product, so the default gives the same
+     * the place of a compiled-in literal in the same product, so choosing 1.75 gives the same
      * Float32 result: {@code 1.75 * 0.00375} rounds to one value whether a compiler folds it in
      * single or double precision or the GPU multiplies it per sample.
      */

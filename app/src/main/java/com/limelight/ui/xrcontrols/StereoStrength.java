@@ -12,8 +12,8 @@ import java.util.Locale;
  *
  * <p>The headset applies the Client AI 3D value itself. The other two go to the host, each
  * under its own source number. Host AI 3D's value is the strength of the host's conversion.
- * Game 3D's value scales the strength set in the game's add-on by {@code value / DEFAULT}, so
- * the default leaves the game's own strength as it is.</p>
+ * Game 3D scales the game's add-on strength by {@code value / 1.75}. Text games using
+ * host depth take the Game 3D value directly.</p>
  *
  * <p>The range and the default come from {@link ClientSbsV2CoordinateContract}; the host
  * accepts the same range for both of its sources. Values are whole steps of 0.05, so a value
@@ -26,13 +26,12 @@ public final class StereoStrength {
     public static final float DEFAULT = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     public static final float MIN = ClientSbsV2CoordinateContract.MIN_POP_STRENGTH;
     public static final float MAX = ClientSbsV2CoordinateContract.MAX_POP_STRENGTH;
+    private static final int MIN_HUNDREDTHS = Math.round(MIN * 100);
+    private static final int STEP_HUNDREDTHS = 5;
     /** Number of 0.05 steps between {@link #MIN} and {@link #MAX}. */
-    public static final int STEP_COUNT = 20;
+    public static final int STEP_COUNT = (Math.round(MAX * 100) - MIN_HUNDREDTHS) / STEP_HUNDREDTHS;
     /** Per-mode key in the session settings store; the value is a float. */
     public static final String PREFERENCE_KEY = "xr_stereo_strength";
-
-    private static final int MIN_HUNDREDTHS = 150;
-    private static final int STEP_HUNDREDTHS = 5;
 
     private StereoStrength() {
     }

@@ -169,12 +169,12 @@ public class ClientSbsGpuDisparityShadersTest {
      * The shader used to hold {@code 1.75000000 * 0.00375000 * coordinate}; it now multiplies
      * the uniform, in the same left-to-right order. A GLSL compiler was free to fold the two
      * literals in single or in double precision, or to leave the product to the GPU. All three
-     * give the same Float32 gain, so the default strength multiplies each coordinate by the
+     * give the same Float32 gain, so choosing 1.75 multiplies each coordinate by the
      * value the former shader did.
      */
     @Test
-    public void defaultStrengthGivesTheSameFloat32GainAsTheFormerLiteral() {
-        float strength = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
+    public void formerStrengthStillGivesTheSameFloat32Gain() {
+        float strength = 1.75f;
         float perPop = ClientSbsV2CoordinateContract.PARALLAX_PER_POP;
         // Both literals as the shader text spelled them.
         assertEquals(Float.floatToIntBits(1.75f),

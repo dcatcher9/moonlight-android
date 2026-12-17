@@ -38,12 +38,48 @@ public class XrStrengthControlTest {
     }
 
     @Test
-    public void startsAtTheDefaultOnATwentyStepBar() {
-        assertEquals(1.75f, control.getStrength(), 0.0f);
+    public void startsAtTheDefaultOnTheFullRangeBar() {
+        assertEquals(2.0f, control.getStrength(), 0.0f);
         assertEquals(StereoStrength.STEP_COUNT, control.seekBar().getMax());
-        assertEquals(5, control.seekBar().getProgress());
-        assertEquals("1.75", control.valueView().getText().toString());
-        assertEquals("1.75", control.getContentDescription().toString());
+        assertEquals(10, control.seekBar().getProgress());
+        assertEquals("2.00", control.valueView().getText().toString());
+        assertEquals("2.00", control.getContentDescription().toString());
+    }
+
+    @Test
+    public void largeGripFitsWithinTheTouchAreaAtBothEnds() {
+        android.widget.SeekBar bar = control.seekBar();
+        float density = bar.getResources().getDisplayMetrics().density;
+        int width = bar.getThumb().getIntrinsicWidth();
+        int height = bar.getThumb().getIntrinsicHeight();
+        assertTrue(width >= Math.round(48 * density));
+        assertTrue(height >= Math.round(56 * density));
+        assertTrue(bar.getLayoutParams().height >= Math.round(80 * density));
+        assertTrue(bar.getLayoutParams().height >= height);
+        assertTrue(bar.getPaddingLeft() >= bar.getThumbOffset());
+        assertTrue(bar.getPaddingRight() >= width - bar.getThumbOffset());
+        control.setStrength(3.5f);
+        assertEquals(40, bar.getProgress());
+        assertEquals("3.50", control.valueView().getText().toString());
+    }
+
+    @Test
+    public void defaultButtonSendsOneLiveChangeAndReflectsAcceptance() {
+        assertFalse(control.defaultButton().isEnabled());
+        control.setStrength(3.5f);
+        assertTrue(control.defaultButton().isEnabled());
+        control.defaultButton().performClick();
+        assertEquals(Collections.singletonList(2.0f), changes);
+        assertEquals(2.0f, control.getStrength(), 0.0f);
+        assertFalse(control.defaultButton().isEnabled());
+
+        control.setStrength(1.5f);
+        accept = false;
+        control.defaultButton().performClick();
+        assertEquals(1.5f, control.getStrength(), 0.0f);
+        assertTrue(control.defaultButton().isEnabled());
+        control.setEnabled(false);
+        assertFalse(control.defaultButton().isEnabled());
     }
 
     @Test
@@ -51,7 +87,7 @@ public class XrStrengthControlTest {
         control.increaseButton().performClick();
         control.decreaseButton().performClick();
         control.decreaseButton().performClick();
-        assertEquals(Arrays.asList(1.8f, 1.75f, 1.7f), changes);
+        assertEquals(Arrays.asList(2.05f, 2.0f, 1.95f), changes);
 
         control.setStrength(StereoStrength.MAX);
         assertFalse(control.increaseButton().isEnabled());
@@ -94,8 +130,8 @@ public class XrStrengthControlTest {
                 .onProgressChanged(control.seekBar(), 12, true);
 
         assertEquals(Collections.singletonList(2.1f), changes);
-        assertEquals(1.75f, control.getStrength(), 0.0f);
-        assertEquals(5, control.seekBar().getProgress());
+        assertEquals(2.0f, control.getStrength(), 0.0f);
+        assertEquals(10, control.seekBar().getProgress());
     }
 
     @Test
@@ -109,7 +145,7 @@ public class XrStrengthControlTest {
         org.robolectric.Shadows.shadowOf(control.seekBar()).getOnSeekBarChangeListener()
                 .onProgressChanged(control.seekBar(), 12, true);
         assertTrue(changes.isEmpty());
-        assertEquals(1.75f, control.getStrength(), 0.0f);
+        assertEquals(2.0f, control.getStrength(), 0.0f);
 
         control.setEnabled(true);
         assertTrue(control.seekBar().isEnabled());

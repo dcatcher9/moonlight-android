@@ -569,9 +569,11 @@
     <string name="xr_client_aspect_bucket">Aspect bucket</string>
     <string name="xr_client_gpu_status">GPU status</string>
     <string name="xr_stereo_strength_title">3D strength</string>
+    <string name="xr_stereo_strength_default">Default</string>
+    <string name="xr_stereo_strength_reset">Reset 3D strength to default</string>
     <string name="xr_stereo_strength_host_hint">Changes the picture right away. Saved for Host AI 3D with this app.</string>
     <string name="xr_stereo_strength_client_hint">Changes the picture right away. Saved for Client AI 3D with this app.</string>
-    <string name="xr_stereo_strength_game_hint">Scales the strength set in the game\'s ReShade Sunshine 3D panel. 1.75 keeps the game\'s own strength; higher is stronger, lower is weaker. Saved for Game 3D with this app.</string>
+    <string name="xr_stereo_strength_game_hint">1.75 keeps the game\'s ReShade strength unchanged. The 2.00 default adds 14%. Text games use the slider directly.</string>
     <string name="xr_stereo_strength_host_unsupported">This host cannot change the 3D strength from the headset. Update Sunshine 3D on the computer.</string>
     <string name="dismiss">Dismiss</string>
     <string name="xr_pairing_connecting_title">Connecting to %1$s</string>
