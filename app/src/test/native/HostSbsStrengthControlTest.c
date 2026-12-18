@@ -27,6 +27,27 @@ static void expectRequest(uint8_t source, float strength, const uint8_t* expecte
     assert(memcmp(request, expected, 8) == 0);
 }
 
+static void checkDepthPad(void) {
+    assert(LiIsHostSbsStrengthSupported());
+    assert(LiIsHostSbsDepthPadSupported());
+    // V2 carries a signed hundredth in byte 2. Check every possible wire byte.
+    for (int source = 0; source <= 1; source++) {
+        for (int step = -128; step <= 127; step++) {
+            int before = sends;
+            int result = LiSendHostSbsDepthPad(source, 3.5f, step);
+            if (step < -20 || step > 80) {
+                assert(result == -1 && sends == before);
+                continue;
+            }
+            const uint8_t expected[] = {2, (uint8_t)source, (uint8_t)step, 0, 0, 0, 0x60, 0x40};
+            assert(result == 1 && sends == before + 1);
+            assert(memcmp(request, expected, sizeof(expected)) == 0);
+        }
+    }
+    const uint8_t neutral[] = {2, 0, 0, 0, 0, 0, 0, 0x40};
+    expectRequest(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 2.0f, neutral);
+}
+
 int main(void) {
     assert(supportsHostSbsStrengthV1Sdp("a=x-ss-video.hostSbsStrengthVersion:1\r\n"));
     assert(supportsHostSbsStrengthV1Sdp("a=x-ss-video.hostSbsStrengthVersion:1\n"));
@@ -38,6 +59,16 @@ int main(void) {
     assert(!supportsHostSbsStrengthV1Sdp("a=x-ss-video.hostSbsStrengthVersion:01\r\n"));
     assert(!supportsHostSbsStrengthV1Sdp(
         "a=x-ss-video.hostSbsStrengthVersion:1\r\na=x-ss-video.hostSbsStrengthVersion:1\r\n"));
+    // The pad is advertised separately from the base strength attribute.
+    const char padSdp[] = "a=x-ss-video.hostSbsDepthPadVersion:1\r\n"
+                          "a=x-ss-video.hostSbsStrengthVersion:1\r\n";
+    assert(supportsHostSbsStrengthV1Sdp(padSdp) && supportsHostSbsDepthPadSdp(padSdp));
+    assert(!supportsHostSbsDepthPadSdp("a=x-ss-video.hostSbsStrengthVersion:1\r\n"));
+    assert(!supportsHostSbsStrengthV1Sdp("a=x-ss-video.hostSbsDepthPadVersion:1\r\n"));
+    assert(!supportsHostSbsDepthPadSdp("a=x-ss-video.hostSbsDepthPadVersion:2\r\n"));
+    assert(!supportsHostSbsDepthPadSdp("a=x-ss-video.hostSbsDepthPadVersion:1junk\r\n"));
+    assert(!supportsHostSbsDepthPadSdp(
+        "a=x-ss-video.hostSbsDepthPadVersion:1\r\na=x-ss-video.hostSbsDepthPadVersion:1\r\n"));
     // Neither attribute stands in for the other.
     assert(!supportsHostSbsStrengthV1Sdp("a=x-ss-video.streamGammaVersion:1\r\n"));
     assert(!supportsStreamGammaV1Sdp("a=x-ss-video.hostSbsStrengthVersion:1\r\n"));
@@ -59,12 +90,16 @@ int main(void) {
     packetTypes = (short*)packetTypesGen7;
     assert(!LiIsHostSbsStrengthSupported());
     assert(LiSendHostSbsStrength(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 1.75f) == -1 && sends == 0);
-    packetTypes = (short*)packetTypesGen7Enc;
-    assert(LiIsHostSbsStrengthSupported());
     HostSbsStrengthVersion = 2;
+    assert(!LiIsHostSbsDepthPadSupported());
+    assert(LiSendHostSbsDepthPad(HOST_SBS_STRENGTH_SOURCE_GAME, 2.0f, 80) == -1 && sends == 0);
+    packetTypes = (short*)packetTypesGen7Enc;
+    HostSbsStrengthVersion = 3;
     assert(!LiIsHostSbsStrengthSupported());
     assert(LiSendHostSbsStrength(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 1.75f) == -1 && sends == 0);
     HostSbsStrengthVersion = 1;
+    assert(LiIsHostSbsStrengthSupported() && !LiIsHostSbsDepthPadSupported());
+    assert(LiSendHostSbsDepthPad(HOST_SBS_STRENGTH_SOURCE_GAME, 2.0f, 1) == -1 && sends == 0);
 
     // Body: u8 version = 1, u8 source, u16 reserved = 0, float32 little-endian strength.
     const uint8_t hostDefault[] = {1, 0, 0, 0, 0x00, 0x00, 0x00, 0x40};  // 2.0
@@ -90,6 +125,8 @@ int main(void) {
         assert(LiSendHostSbsStrength(HOST_SBS_STRENGTH_SOURCE_GAME, refused[i]) == -1);
     }
     assert(sends == before);
-    puts("Host SBS strength native control contracts passed");
+    HostSbsStrengthVersion = 2;
+    checkDepthPad();
+    puts("Host SBS strength and depth pad native control contracts passed");
     return 0;
 }
