@@ -48,8 +48,9 @@ public final class PreferenceConfigurationCinemaEnvironmentTest {
                 PreferenceConfiguration.CinemaEnvironment.BLACK,
                 PreferenceConfiguration.CinemaEnvironment.SYSTEM,
                 PreferenceConfiguration.CinemaEnvironment.PASSTHROUGH,
+                PreferenceConfiguration.CinemaEnvironment.AMBIENT,
         };
-        String[] stableIds = {"black", "system", "passthrough"};
+        String[] stableIds = {"black", "system", "passthrough", "ambient"};
         for (int i = 0; i < choices.length; i++) {
             PreferenceConfiguration.setCinemaEnvironment(context, choices[i]);
             assertEquals(stableIds[i], preferences.getString(

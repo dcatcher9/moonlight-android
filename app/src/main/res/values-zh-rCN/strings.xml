@@ -345,4 +345,9 @@
     <string name="xr_cinema_environment_passthrough">透视</string>
     <string name="xr_cinema_environment_hint">请在头显设置中选择系统环境。</string>
     <string name="xr_cinema_exit">退出影院</string>
+    <string name="xr_focus">Focus</string>
+    <string name="xr_focus_failure">无法切换 Focus，请重试。</string>
+    <string name="xr_volume">Volume</string>
+    <string name="xr_volume_pad_readout">Pop %1$s     Closer %2$s</string>
+    <string name="xr_volume_hint">Pop 调节前后层次，Closer 移动整个画面，Volume 调节物体表面起伏。</string>
 </resources>

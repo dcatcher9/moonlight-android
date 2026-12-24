@@ -214,17 +214,29 @@ final class XrSettingsApplyCoordinator {
         @Override
         public boolean onStereoPadSelected(PresentationMode mode, float strength, float zero) {
             XrSessionSettingsController controller = host.settingsController();
+            return controller != null && onStereoControlsSelected(mode, strength, zero, controller.getVolume(mode));
+        }
+
+        @Override
+        public boolean onStereoControlsSelected(PresentationMode mode, float strength, float zero, int volume) {
+            XrSessionSettingsController controller = host.settingsController();
             if (controller == null || !StereoStrength.appliesTo(mode)
+                    || volume != StereoStrength.volume(volume)
+                    || (volume != controller.getVolume(mode) && (!StereoStrength.isHostApplied(mode)
+                        || hostSbsStrengthSupport != StereoStrengthModel.HostSupport.VOLUME))
                     || !Float.isFinite(strength) || !Float.isFinite(zero)) {
                 return false;
             }
-            if (!controller.setStereoStrength(mode, strength, zero)) {
+            if (!controller.setStereoControls(mode, strength, zero, volume)) {
                 return true;
             }
             float selected = controller.getStereoStrength(mode);
             HostSbsStrengthSender sender = hostSbsStrength.get(mode);
             if (sender != null) {
-                sender.onStrengthChanged(selected, controller.getZeroAdjustment(mode));
+                StreamQualityTuple live = controller.getLiveStreamQuality();
+                sender.onStrengthChanged(selected, controller.getZeroAdjustment(mode),
+                        live != null && is90Hz(live.frameRate) && (mode == PresentationMode.HOST_SBS_AI
+                                || hostSbsStrengthSupport == StereoStrengthModel.HostSupport.VOLUME), volume);
             } else {
                 host.applyClientStereoStrength(selected, controller.getZeroAdjustment(mode));
             }
@@ -298,7 +310,9 @@ final class XrSettingsApplyCoordinator {
     private void addHostSbsStrengthSender(PresentationMode mode, int source,
                                           HostSbsStrengthSender.Scheduler scheduler) {
         hostSbsStrength.put(mode, new HostSbsStrengthSender(
-                (strength, zero) -> hostSbsStrengthSupport == StereoStrengthModel.HostSupport.DEPTH_PAD
+                (strength, zero, volume) -> hostSbsStrengthSupport == StereoStrengthModel.HostSupport.VOLUME
+                        ? MoonBridge.sendHostSbsVolume(source, strength, zero, volume) > 0
+                        : hostSbsStrengthSupport == StereoStrengthModel.HostSupport.DEPTH_PAD
                         ? MoonBridge.sendHostSbsDepthPad(source, strength, zero) > 0
                         : MoonBridge.sendHostSbsStrength(source, strength) > 0, scheduler));
     }
@@ -323,8 +337,13 @@ final class XrSettingsApplyCoordinator {
     }
 
     void onConnectionStarted(boolean supported, boolean pad) {
+        onConnectionStarted(supported, pad, false);
+    }
+
+    void onConnectionStarted(boolean supported, boolean pad, boolean volume) {
         XrSessionSettingsController controller = host.settingsController();
-        hostSbsStrengthSupport = supported && pad ? StereoStrengthModel.HostSupport.DEPTH_PAD
+        hostSbsStrengthSupport = supported && pad && volume ? StereoStrengthModel.HostSupport.VOLUME
+                : supported && pad ? StereoStrengthModel.HostSupport.DEPTH_PAD
                 : supported ? StereoStrengthModel.HostSupport.SUPPORTED
                 : StereoStrengthModel.HostSupport.UNSUPPORTED;
         for (java.util.Map.Entry<PresentationMode, HostSbsStrengthSender> entry
@@ -332,7 +351,8 @@ final class XrSettingsApplyCoordinator {
             entry.getValue().onConnectionStarted(supported && controller != null,
                     controller != null ? controller.getStereoStrength(entry.getKey())
                             : StereoStrength.DEFAULT,
-                    controller != null ? controller.getZeroAdjustment(entry.getKey()) : 0f, pad);
+                    controller != null ? controller.getZeroAdjustment(entry.getKey()) : 0f, pad,
+                    controller != null ? controller.getVolume(entry.getKey()) : 100);
         }
     }
 
@@ -342,6 +362,14 @@ final class XrSettingsApplyCoordinator {
      */
     StereoStrengthModel.HostSupport hostSbsStrengthSupport() {
         return hostSbsStrengthSupport;
+    }
+
+    private static boolean is90Hz(String rate) {
+        try {
+            return Float.parseFloat(rate) == 90f;
+        } catch (NumberFormatException ignored) {
+            return false;
+        }
     }
 
     private void saveQueuedStereoStrengths() {

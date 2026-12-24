@@ -1,5 +1,27 @@
 apply plugin: 'com.android.application'
 
+// Keep the pinned common-c submodule pristine. Insert a single dispatch hook
+// after decryption in the Android build of the existing control translation unit.
+def focusControlSource = tasks.register("generateFocusControlSource") {
+    def src = file("src/main/jni/moonlight-core/moonlight-common-c/src/ControlStream.c")
+    def dst = layout.buildDirectory.file("generated/focus/ControlStream.inc")
+    inputs.file(src)
+    outputs.file(dst)
+    doLast {
+        String original = src.getText("UTF-8")
+        String hook = "if (dispatchStreamGammaAck(ctlHdr, packetLength))"
+        if (original.count(hook) != 1) throw new GradleException("Review common-c control dispatch")
+        dst.get().asFile.parentFile.mkdirs()
+        dst.get().asFile.setText(original.replace(hook,
+                "if (dispatchFocusStatus(ctlHdr, packetLength) || dispatchStreamGammaAck(ctlHdr, packetLength))"), "UTF-8")
+    }
+}
+tasks.configureEach {
+    if (name.startsWith("buildNdkBuild") || name.startsWith("configureNdkBuild") || name == "preBuild") {
+        dependsOn(focusControlSource)
+    }
+}
+
 android {
     ndkVersion = "30.0.16248370"
 
@@ -106,7 +128,7 @@ android {
             excludes.add('**/libQnn*.so')
             // Guard only: in 1.0.0-rc01 and 1.0.0, arcore-openxr and runtime-openxr each ship
             // just their own libandroidx.xr.*.openxr.so, so nothing currently collides. If a
-            // duplicate appears, all androidx.xr.* are pinned to one matched version (see deps
+            // duplicate appears, both OpenXR modules are pinned to one matched version (see deps
             // below), so picking either copy cannot mix versions.
             pickFirsts.add('**/libandroidx.xr.*.openxr.so')
         }
@@ -215,12 +237,12 @@ dependencies {
     // exercised on actual XR devices (API 34+), gated by runtime device detection.
     // NOTE: pin the version and verify symbols against
     // https://developer.android.com/jetpack/androidx/releases/xr-scenecore
-    // IMPORTANT: the Jetpack XR modules version INDEPENDENTLY; keep the five below on one
-    // matched release (currently 1.0.0, 2026-10-21).
+    // SceneCore 1.0.1 fixes GPU resources retained after session teardown.
+    // It still depends on XR Runtime and ARCore 1.0.0.
     // (arcore-openxr/runtime-openxr are pinned explicitly so the arcore.openxr native lib
     // and its Kotlin classes stay on the same build — a mismatch there crashes the
     // JNI ViewCameraState construction.)
-    implementation 'androidx.xr.scenecore:scenecore:1.0.0'
+    implementation 'androidx.xr.scenecore:scenecore:1.0.1'
     implementation 'androidx.xr.runtime:runtime:1.0.0'
     implementation 'androidx.xr.runtime:runtime-openxr:1.0.0'
     implementation 'androidx.xr.arcore:arcore:1.0.0'

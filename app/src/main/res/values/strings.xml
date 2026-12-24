@@ -359,7 +359,8 @@
     <string name="xr_home_session_active">XR session active</string>
     <string name="xr_home_session_ready">Ready for a new session</string>
     <string name="xr_bar_stats">Stats</string>
-    <string name="xr_bar_cinema_view">Cinema</string>
+    <string name="xr_focus">Focus</string>
+    <string name="xr_focus_failure">Could not change Focus. Please try again.</string>
     <string name="xr_bar_dump">Dump 3D</string>
     <string name="xr_depth_loading">Preparing host depth engine…</string>
     <string name="xr_depth_initializing">Preparing Host SBS for this stream…</string>
@@ -639,4 +640,7 @@
     <string name="xr_cinema_environment_hint">Choose the system environment in headset settings.</string>
     <string name="xr_cinema_exit">Exit Cinema</string>
     <string name="xr_setting_pending_live">Active: %1$s &#x00B7; Updating</string>
+    <string name="xr_volume">Volume</string>
+    <string name="xr_volume_pad_readout">Pop %1$s     Closer %2$s</string>
+    <string name="xr_volume_hint">Pop sets depth separation. Closer moves the scene. Volume shapes surfaces.</string>
 </resources>

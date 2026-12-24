@@ -4,7 +4,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
+import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Application;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -14,6 +17,7 @@ import android.view.View;
 import androidx.preference.PreferenceManager;
 import androidx.test.core.app.ApplicationProvider;
 
+import com.limelight.computers.ComputerManagerService;
 import com.limelight.preferences.PreferenceConfiguration;
 import com.limelight.utils.UiHelper;
 
@@ -43,7 +47,10 @@ public class StartupCrashTest {
 
     @Before
     public void setUp() {
-        context = ApplicationProvider.getApplicationContext();
+        Application app = ApplicationProvider.getApplicationContext();
+        // Exercise startup before discovery connects. Robolectric otherwise delivers a null binder.
+        shadowOf(app).declareComponentUnbindable(new ComponentName(app, ComputerManagerService.class));
+        context = app;
         preferences = PreferenceManager.getDefaultSharedPreferences(context);
         assertTrue(preferences.edit().clear().commit());
         // A cached GL renderer lets PcView build its home UI in onCreate() instead of waiting

@@ -16,6 +16,7 @@ public final class StereoStrengthModel {
         UNKNOWN,
         SUPPORTED,
         DEPTH_PAD,
+        VOLUME,
         /** The connected host did not advertise the message. */
         UNSUPPORTED
     }
@@ -28,6 +29,7 @@ public final class StereoStrengthModel {
     public final float gameStrength;
     public final float clientStrength;
     public final HostSupport hostSupport;
+    private final int hostVolume, gameVolume;
     private final float hostZero, gameZero, clientZero;
 
     public StereoStrengthModel(float hostStrength, float gameStrength, float clientStrength,
@@ -37,6 +39,14 @@ public final class StereoStrengthModel {
 
     public StereoStrengthModel(float hostStrength, float gameStrength, float clientStrength,
                                HostSupport hostSupport, float hostZero, float gameZero, float clientZero) {
+        this(hostStrength, gameStrength, clientStrength, hostSupport, hostZero, gameZero, clientZero, 100, 100);
+    }
+
+    public StereoStrengthModel(float hostStrength, float gameStrength, float clientStrength,
+                               HostSupport hostSupport, float hostZero, float gameZero, float clientZero,
+                               int hostVolume, int gameVolume) {
+        this.hostVolume = StereoStrength.volume(hostVolume);
+        this.gameVolume = StereoStrength.volume(gameVolume);
         this.hostZero = StereoStrength.sanitizeZero(hostZero);
         this.gameZero = StereoStrength.sanitizeZero(gameZero);
         this.clientZero = StereoStrength.sanitizeZero(clientZero);
@@ -63,9 +73,17 @@ public final class StereoStrengthModel {
         return mode == PresentationMode.CLIENT_SBS_AI ? clientZero : 0f;
     }
 
+    public int volumeFor(PresentationMode mode) {
+        return mode == PresentationMode.HOST_SBS_AI ? hostVolume : mode == PresentationMode.GAME_3D ? gameVolume : 100;
+    }
+
+    public boolean hasVolume(PresentationMode mode) {
+        return StereoStrength.isHostApplied(mode) && hostSupport == HostSupport.VOLUME;
+    }
+
     public boolean hasPad(PresentationMode mode) {
         return mode == PresentationMode.CLIENT_SBS_AI
-                || (StereoStrength.isHostApplied(mode) && hostSupport == HostSupport.DEPTH_PAD);
+                || hasVolume(mode) || (StereoStrength.isHostApplied(mode) && hostSupport == HostSupport.DEPTH_PAD);
     }
 
     /** Whether moving {@code mode}'s slider can change the picture on this connection. */
@@ -84,6 +102,10 @@ public final class StereoStrengthModel {
     }
 
     public StereoStrengthModel withStrength(PresentationMode mode, float strength, float zero) {
+        return withControls(mode, strength, zero, volumeFor(mode));
+    }
+
+    public StereoStrengthModel withControls(PresentationMode mode, float strength, float zero, int volume) {
         if (!StereoStrength.appliesTo(mode)) {
             return this;
         }
@@ -94,6 +116,8 @@ public final class StereoStrengthModel {
                 hostSupport,
                 mode == PresentationMode.HOST_SBS_AI ? zero : hostZero,
                 mode == PresentationMode.GAME_3D ? zero : gameZero,
-                mode == PresentationMode.CLIENT_SBS_AI ? zero : clientZero);
+                mode == PresentationMode.CLIENT_SBS_AI ? zero : clientZero,
+                mode == PresentationMode.HOST_SBS_AI ? volume : hostVolume,
+                mode == PresentationMode.GAME_3D ? volume : gameVolume);
     }
 }

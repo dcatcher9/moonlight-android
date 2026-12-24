@@ -212,6 +212,58 @@ public final class XrStereoStrengthPaneTest {
     }
 
     @Test
+    public void rightRailDragReachesBothEndsWithoutChangingPad() {
+        presenter.setStereoStrengthModel(new StereoStrengthModel(2.75f, 2f, 2f,
+                StereoStrengthModel.HostSupport.VOLUME, .31f, 0f, 0f, 100, 100));
+        open(PresentationMode.HOST_SBS_AI);
+        ViewGroup group = ReflectionHelpers.getField(pane, "depthPad");
+        float density = activity.getResources().getDisplayMetrics().density;
+        int width = Math.round(1160 * density);
+        group.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+        group.layout(0, 0, width, group.getMeasuredHeight());
+        View pad = group.getChildAt(1), rail = group.getChildAt(2);
+        assertTrue(rail.getLeft() > pad.getRight());
+        assertEquals(rail.getHeight(), pad.getHeight());
+        String initial = pad.getContentDescription().toString();
+        for (int i = 0; i < 3; ++i) {
+            int action = i == 0 ? android.view.MotionEvent.ACTION_DOWN
+                    : i == 1 ? android.view.MotionEvent.ACTION_MOVE : android.view.MotionEvent.ACTION_UP;
+            float y = i == 0 ? rail.getHeight() : i == 1 ? 0 : rail.getHeight() * .5f;
+            android.view.MotionEvent event = android.view.MotionEvent.obtain(0, i * 22L,
+                    action, rail.getWidth() * .5f, y, 0);
+            assertTrue(rail.dispatchTouchEvent(event));
+            event.recycle();
+            assertTrue(rail.getContentDescription().toString().endsWith(i == 0 ? " 0%" : i == 1 ? " 350%" : " 175%"));
+            assertEquals(initial, pad.getContentDescription().toString());
+        }
+        presenter.setSessionControlsEnabled(false);
+        assertFalse(rail.isEnabled());
+    }
+
+    @Test
+    public void volumeSharesOnePanelWithPadOnlyInHostModesAndResetRestoresAll() {
+        presenter.setStereoStrengthModel(new StereoStrengthModel(3.2f, 2f, 2f,
+                StereoStrengthModel.HostSupport.VOLUME, .13f, -.04f, 0f, 185, 5));
+        for (PresentationMode mode : new PresentationMode[] {
+                PresentationMode.HOST_SBS_AI, PresentationMode.GAME_3D}) {
+            open(mode);
+            ViewGroup pad = ReflectionHelpers.getField(pane, "depthPad");
+            View slider = pad.getChildAt(2);
+            assertEquals(View.VISIBLE, slider.getVisibility());
+            assertTrue(slider.getContentDescription().toString().endsWith(
+                    mode == PresentationMode.HOST_SBS_AI ? "185%" : "5%"));
+            slider.onKeyDown(android.view.KeyEvent.KEYCODE_DPAD_UP, null);
+            assertTrue(slider.getContentDescription().toString().endsWith(
+                    mode == PresentationMode.HOST_SBS_AI ? "190%" : "10%"));
+            ReflectionHelpers.<View>getField(pad, "reset").performClick();
+            assertTrue(slider.getContentDescription().toString().endsWith("100%"));
+        }
+        open(PresentationMode.CLIENT_SBS_AI);
+        assertEquals(View.GONE, ReflectionHelpers.<ViewGroup>getField(pane, "depthPad").getChildAt(2).getVisibility());
+    }
+
+    @Test
     public void padReplacesLegacyControlOnBothNegotiatedHostModes() {
         presenter.setStereoStrengthModel(new StereoStrengthModel(3.2f, 2f, 2f,
                 StereoStrengthModel.HostSupport.DEPTH_PAD, .13f, -.04f, 0f));

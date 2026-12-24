@@ -37,8 +37,15 @@ public final class HostSbsStrengthSender {
     public static final long MIN_SEND_INTERVAL_MS = 200L;
     /** About 30 updates per second during a continuous two-axis gesture. */
     public static final long PAD_SEND_INTERVAL_MS = 33L;
+    // Approximately two encode slots. Leave room for a matched depth/matte delivery.
+    private static final long HOST_AI_90HZ_INTERVAL_MS = 22L;
 
-    private final Transport transport;
+    public interface VolumeTransport {
+        boolean send(float strength, int zeroHundredths, int volume);
+    }
+
+    private int desiredVolume, lastSentVolume;
+    private final VolumeTransport transport;
     private final Scheduler scheduler;
     private final Runnable delayedSend = this::sendDelayed;
 
@@ -53,6 +60,11 @@ public final class HostSbsStrengthSender {
     private boolean delayedSendPosted;
 
     public HostSbsStrengthSender(Transport transport, Scheduler scheduler) {
+        this((strength, zero, volume) -> transport.send(strength, zero), scheduler);
+        java.util.Objects.requireNonNull(transport);
+    }
+
+    public HostSbsStrengthSender(VolumeTransport transport, Scheduler scheduler) {
         this.transport = java.util.Objects.requireNonNull(transport, "transport");
         this.scheduler = java.util.Objects.requireNonNull(scheduler, "scheduler");
     }
@@ -72,6 +84,12 @@ public final class HostSbsStrengthSender {
 
     public void onConnectionStarted(boolean hostSupportsStrength, float savedStrength, float zero,
                                     boolean padSupported) {
+        onConnectionStarted(hostSupportsStrength, savedStrength, zero, padSupported, 100);
+    }
+
+    public void onConnectionStarted(boolean hostSupportsStrength, float savedStrength, float zero,
+                                    boolean padSupported, int volume) {
+        desiredVolume = StereoStrength.volume(volume);
         cancelDelayedSend();
         intervalMillis = padSupported ? PAD_SEND_INTERVAL_MS : MIN_SEND_INTERVAL_MS;
         desiredZero = StereoStrength.zeroStep(zero);
@@ -98,6 +116,23 @@ public final class HostSbsStrengthSender {
     }
 
     public void onStrengthChanged(float strength, float zero) {
+        onStrengthChanged(strength, zero, false);
+    }
+
+    public void onStrengthChanged(float strength, float zero, boolean hostAi90Hz) {
+        onStrengthChanged(strength, zero, hostAi90Hz, desiredVolume);
+    }
+
+    public void onStrengthChanged(float strength, float zero, boolean hostAi90Hz, int volume) {
+        desiredVolume = StereoStrength.volume(volume);
+        if (intervalMillis != MIN_SEND_INTERVAL_MS) {
+            long interval = hostAi90Hz ? HOST_AI_90HZ_INTERVAL_MS : PAD_SEND_INTERVAL_MS;
+            if (intervalMillis != interval) {
+                // A live FPS switch can move the pending deadline either way.
+                cancelDelayedSend();
+                intervalMillis = interval;
+            }
+        }
         desiredZero = StereoStrength.zeroStep(zero);
         desired = StereoStrength.sanitize(strength);
         requestSend();
@@ -133,7 +168,7 @@ public final class HostSbsStrengthSender {
 
     private boolean needsSend() {
         // NaN compares unequal to every value, so a host that holds nothing always needs one.
-        return lastSent != desired || lastSentZero != desiredZero;
+        return lastSent != desired || lastSentZero != desiredZero || lastSentVolume != desiredVolume;
     }
 
     private void sendDelayed() {
@@ -146,7 +181,8 @@ public final class HostSbsStrengthSender {
     private void sendNow() {
         attempted = true;
         lastAttemptAtMillis = scheduler.uptimeMillis();
-        if (transport.send(desired, desiredZero)) {
+        if (transport.send(desired, desiredZero, desiredVolume)) {
+            lastSentVolume = desiredVolume;
             lastSent = desired;
             lastSentZero = desiredZero;
         }

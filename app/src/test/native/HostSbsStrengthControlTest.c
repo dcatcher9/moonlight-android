@@ -48,7 +48,28 @@ static void checkDepthPad(void) {
     expectRequest(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 2.0f, neutral);
 }
 
+static void checkVolume(void) {
+    assert(LiIsHostSbsStrengthSupported() && LiIsHostSbsDepthPadSupported() && LiIsHostSbsVolumeSupported());
+    for (int source = 0; source <= 1; source++) {
+        for (int percent = -1; percent <= 351; percent++) {
+            const int before = sends;
+            const int step = source ? 80 : -20;
+            const int result = LiSendHostSbsVolume(source, 3.5f, step, percent);
+            if (percent < 0 || percent > 350 || percent % 5 != 0) {
+                assert(result == -1 && sends == before);
+                continue;
+            }
+            const uint8_t expected[] = {3, (uint8_t)source, (uint8_t)step, (uint8_t)(percent / 5), 0, 0, 0x60, 0x40};
+            assert(result == 1 && sends == before + 1);
+            assert(memcmp(request, expected, sizeof(expected)) == 0);
+        }
+    }
+}
+
 int main(void) {
+    assert(supportsHostSbsVolumeSdp("a=x-ss-video.hostSbsVolumeVersion:1\r\n"));
+    assert(!supportsHostSbsVolumeSdp("a=x-ss-video.hostSbsVolumeVersion:1junk\r\n"));
+    assert(!supportsHostSbsVolumeSdp("a=x-ss-video.hostSbsVolumeVersion:1\r\na=x-ss-video.hostSbsVolumeVersion:1\r\n"));
     assert(supportsHostSbsStrengthV1Sdp("a=x-ss-video.hostSbsStrengthVersion:1\r\n"));
     assert(supportsHostSbsStrengthV1Sdp("a=x-ss-video.hostSbsStrengthVersion:1\n"));
     assert(supportsHostSbsStrengthV1Sdp(
@@ -93,8 +114,11 @@ int main(void) {
     HostSbsStrengthVersion = 2;
     assert(!LiIsHostSbsDepthPadSupported());
     assert(LiSendHostSbsDepthPad(HOST_SBS_STRENGTH_SOURCE_GAME, 2.0f, 80) == -1 && sends == 0);
-    packetTypes = (short*)packetTypesGen7Enc;
     HostSbsStrengthVersion = 3;
+    assert(!LiIsHostSbsVolumeSupported());
+    assert(LiSendHostSbsVolume(HOST_SBS_STRENGTH_SOURCE_GAME, 2.0f, 80, 350) == -1 && sends == 0);
+    packetTypes = (short*)packetTypesGen7Enc;
+    HostSbsStrengthVersion = 4;
     assert(!LiIsHostSbsStrengthSupported());
     assert(LiSendHostSbsStrength(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 1.75f) == -1 && sends == 0);
     HostSbsStrengthVersion = 1;
@@ -127,6 +151,11 @@ int main(void) {
     assert(sends == before);
     HostSbsStrengthVersion = 2;
     checkDepthPad();
-    puts("Host SBS strength and depth pad native control contracts passed");
+    before = sends;
+    assert(!LiIsHostSbsVolumeSupported());
+    assert(LiSendHostSbsVolume(HOST_SBS_STRENGTH_SOURCE_HOST_AI, 2.0f, 0, 100) == -1 && sends == before);
+    HostSbsStrengthVersion = 3;
+    checkVolume();
+    puts("Host SBS strength, depth pad and Volume native control contracts passed");
     return 0;
 }

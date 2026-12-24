@@ -85,8 +85,8 @@ import java.util.function.IntSupplier;
  *
  * <p>The quad starts 2 m in front of the viewer at the per-PC height, keeps the selected
  * resolution's aspect, and can be moved (with a minimum distance clamp) and resized. One dock
- * panel beneath it holds the five single-select presentation modes and the Settings, Cinema, Stats
- * and Disconnect actions; one contextual panel below the dock shows a mode's or Cinema's options;
+ * panel beneath it holds the five single-select presentation modes and the Settings, Focus, Stats
+ * and Disconnect actions; one contextual panel below the dock shows a mode's options;
  * App Settings and Stats open beside the video. Mode switches and live stream-quality changes run
  * through the atomic presentation ACK and the decoder transition gate. See
  * docs/android-xr-sbs.md. {@link #onDestroy()} tears the session down and saves the per-PC
@@ -139,6 +139,10 @@ public class XrStreamPresenter {
 
         default boolean onStereoPadSelected(PresentationMode mode, float strength, float zero) {
             return onStereoStrengthSelected(mode, strength);
+        }
+
+        default boolean onStereoControlsSelected(PresentationMode mode, float strength, float zero, int volume) {
+            return onStereoPadSelected(mode, strength, zero);
         }
 
         default void onPresentationModeCommitted(PresentationMode mode) {
@@ -237,11 +241,17 @@ public class XrStreamPresenter {
     private final List<BarItem> barItems = new ArrayList<>();
     private final XrControlUiState controlUiState = new XrControlUiState();
     private BarItem settingsItem;
-    private BarItem cinemaItem;
+    private BarItem focusItem;
     private BarItem statsItem;
     private BarItem dumpItem;
 
-    private final XrCinemaController cinemaController;
+    private boolean focusSupported;
+    private boolean focusHdrSupported;
+    private boolean focusEnabled;
+    private boolean focusRequested;
+    private boolean focusReady;
+    private int focusSequence;
+    private final Runnable focusStatusPoll = this::syncFocus;
 
     private SessionSettingsModel sessionSettingsModel;
     private final EnumMap<PresentationMode, ModeStreamQualityModel> modeStreamQualityModels =
@@ -410,8 +420,8 @@ public class XrStreamPresenter {
     private final XrDepthStatusOverlay depthStatusOverlay;
     private final XrTransientMessagePanel transientMessagePanel;
 
-    /** Comfortable cinema-preset quad height in meters; mode switches keep this height and vary
-     *  width. Shared by the initial placement and Cinema View so both land at the same size. Tune
+    /** Default quad height in meters; mode switches keep this height and vary
+     *  width. Tune
      *  by feel on the headset (at the ~2 m default distance, 2.0 m ≈ a large cinema screen). */
     private static final float DEFAULT_PANEL_HEIGHT_METERS =
             XrViewStateStore.DEFAULT_HEIGHT_METERS;
@@ -511,8 +521,6 @@ public class XrStreamPresenter {
     private static final long CONTROL_TOGGLE_DEBOUNCE_MS = 400L;
     private long lastModeSwitchMs;
     private long lastStatsTileTapMs;
-    private long lastCinemaTileTapMs;
-    private long lastCinemaActionTapMs;
     private boolean modeSwitchInProgress;
     /** Surface handoff awaiting its fresh direct output or packed Client-SBS swap proof. */
     private PresentationMode pendingDecoderTransitionMode;
@@ -628,68 +636,6 @@ public class XrStreamPresenter {
                         return null;
                     }
                 });
-        this.cinemaController = new XrCinemaController(prefConfig,
-                new XrCinemaController.Host() {
-                    @Override
-                    public Session session() {
-                        return session;
-                    }
-
-                    @Override
-                    public SurfaceEntity videoEntity() {
-                        return surfaceEntity;
-                    }
-
-                    @Override
-                    public boolean hostActivityStarted() {
-                        return hostActivityStarted;
-                    }
-
-                    @Override
-                    public boolean controlTransportOpen() {
-                        return XrStreamPresenter.this.controlTransportOpen();
-                    }
-
-                    @Override
-                    public PresentationMode currentPresenterMode() {
-                        return currentPresenterMode;
-                    }
-
-                    @Override
-                    public float aspectFor(PresentationMode mode) {
-                        return XrStreamPresenter.this.aspectFor(mode);
-                    }
-
-                    @Override
-                    public float panelHeightMeters() {
-                        return panelHeightMeters;
-                    }
-
-                    @Override
-                    public void setPanelHeightMeters(float heightMeters) {
-                        panelHeightMeters = heightMeters;
-                    }
-
-                    @Override
-                    public void applyResizeBounds(float aspect) {
-                        XrStreamPresenter.this.applyResizeBounds(aspect);
-                    }
-
-                    @Override
-                    public Pose currentHeadPose() {
-                        return poseSolver.currentHeadPose();
-                    }
-
-                    @Override
-                    public void repositionControlBar(float videoHeightMeters) {
-                        XrStreamPresenter.this.repositionControlBar(videoHeightMeters);
-                    }
-
-                    @Override
-                    public void saveHeight(float heightMeters) {
-                        viewStateStore.saveHeight(heightMeters);
-                    }
-                });
         this.dockController = new XrDockController(activity,
                 new XrDockController.Host() {
                     @Override
@@ -796,8 +742,8 @@ public class XrStreamPresenter {
 
                     @Override
                     public boolean onStereoStrengthSelected(PresentationMode mode,
-                                                            float strength, float zero) {
-                        return XrStreamPresenter.this.onStereoStrengthSelected(mode, strength, zero);
+                                                            float strength, float zero, int volume) {
+                        return XrStreamPresenter.this.onStereoStrengthSelected(mode, strength, zero, volume);
                     }
 
                     @Override
@@ -842,21 +788,6 @@ public class XrStreamPresenter {
                     }
 
                     @Override
-                    public boolean cinemaExpanded() {
-                        return cinemaController.isExpanded();
-                    }
-
-                    @Override
-                    public boolean onCinemaEnvironmentSelected(String value) {
-                        return XrStreamPresenter.this.onCinemaEnvironmentSelected(value);
-                    }
-
-                    @Override
-                    public void onCinemaActionTapped() {
-                        XrStreamPresenter.this.onCinemaActionTapped();
-                    }
-
-                    @Override
                     public float panelHeightMeters() {
                         return panelHeightMeters;
                     }
@@ -883,16 +814,9 @@ public class XrStreamPresenter {
         this.reconnectViewState = XrReconnectViewState.consumeFrom(activity.getIntent());
         if (reconnectViewState != null) {
             panelHeightMeters = reconnectViewState.panelHeightMeters;
-            if (reconnectViewState.cinemaViewExpanded) {
-                // The handed-over quad is the Cinema preset. Resume it so Exit Cinema and the
-                // durable per-PC height both use the pre-Cinema screen.
-                cinemaController.resumeExpanded(reconnectViewState.cinemaRestoreHeightMeters,
-                        reconnectViewState.cinemaRestorePose);
-            }
             LimeLog.info("XR: applying reconnect view handoff at height "
                     + panelHeightMeters + " m"
-                    + (reconnectViewState.realWorldPose != null ? " with pose" : "")
-                    + (reconnectViewState.cinemaViewExpanded ? " in Cinema View" : ""));
+                    + (reconnectViewState.realWorldPose != null ? " with pose" : ""));
         }
         // On a host-confirmed resume, restore direct Host AI/Game/Movie intent immediately. Client SBS
         // is deferred until after frame 1 because it requires a live decoder-to-GL handoff. A new
@@ -990,6 +914,7 @@ public class XrStreamPresenter {
             // Invalidate before posting so repeated observations coalesce into one request.
             // The observation is not an ACK and must never authorize packed interpretation.
             invalidateGameSourceProof();
+            syncFocus();
             modeOptionsPane.updateGameSourceViews();
             updateGlancePanel();
             scheduleGameSourceReconcile();
@@ -1001,6 +926,7 @@ public class XrStreamPresenter {
             LimeLog.info("XR: Game source accepted state " + state + ", provider " + provider
                     + ", presentation " + Integer.toUnsignedString(presentationGeneration)
                     + ", revision " + Integer.toUnsignedString(sourceRevision));
+            liveQualityHandler.post(this::syncFocus);
             modeOptionsPane.updateGameSourceViews();
             updateGlancePanel();
             scheduleGameSourceReconcile();
@@ -1154,12 +1080,14 @@ public class XrStreamPresenter {
     }
 
     /** The slider moved: the listener applies and saves the value; nothing is staged. */
-    private boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero) {
+    private boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero, int volume) {
         if (!sessionControlsEnabled || !stereoStrengthModel.isAdjustable(mode)
-                || !controlActionListener.onStereoPadSelected(mode, strength, zero)) {
+                || !(stereoStrengthModel.hasVolume(mode)
+                    ? controlActionListener.onStereoControlsSelected(mode, strength, zero, volume)
+                    : controlActionListener.onStereoPadSelected(mode, strength, zero))) {
             return false;
         }
-        stereoStrengthModel = stereoStrengthModel.withStrength(mode, strength, zero);
+        stereoStrengthModel = stereoStrengthModel.withControls(mode, strength, zero, volume);
         return true;
     }
 
@@ -1195,7 +1123,7 @@ public class XrStreamPresenter {
         modeOptionsPane.updateStereoStrengthView();
         sessionSettingsPane.setBitrateControlsEnabled(enabled);
         modeOptionsPane.setModeDefaultsEnabled(enabled);
-        modeOptionsPane.updateCinemaOptionsView();
+        syncFocus();
         for (BarItem item : barItems) {
             if (item.selectsMode != null && item.tapTarget != null) {
                 item.setEnabled(enabled && streamPresentationReady
@@ -1309,9 +1237,7 @@ public class XrStreamPresenter {
         }
         session = ((SessionCreateSuccess) result).getSession();
 
-        // Enable device (head) tracking so the "Cinema View" tile can place the panel in front of
-        // the user's current head pose (via RenderViewpoint). The default session has it DISABLED,
-        // which is why RenderViewpoint.mono(session) was null. Head pose needs no runtime permission.
+        // Head tracking supplies the pose for initial panel placement.
         try {
             Config cfg = session.getConfig();
             SessionConfigureResult cr = session.configure(new Config.Builder(cfg)
@@ -1449,7 +1375,7 @@ public class XrStreamPresenter {
                                 panelHeightMeters)));
                 // Keep the control bar glued beneath the (now resized) quad.
                 repositionControlBar(panelHeightMeters);
-                viewStateStore.saveHeight(cinemaController.durableHeightMeters());
+                viewStateStore.saveHeight(panelHeightMeters);
             }
         });
         resizable.setFixedAspectRatioEnabled(true);
@@ -1459,7 +1385,7 @@ public class XrStreamPresenter {
         // Since the 2D main panel is hidden, the Android XR system orbiter (with its Close button)
         // isn't available, so we float our own control bar below the video — a row of icon+label
         // tiles, mirroring a virtual-desktop control strip. The mode tiles form a single-select
-        // group; Settings, Cinema, Stats, and Disconnect stay directly
+        // group; Settings, Focus, Stats, and Disconnect stay directly
         // reachable without hiding primary navigation in a submenu. The panel is parented to
         // the quad so it follows when the user moves it.
         buildControlBar(panelHeightMeters);
@@ -1498,10 +1424,9 @@ public class XrStreamPresenter {
         BarItem settings = new BarItem(
                 activity.getString(R.string.xr_session_settings_title),
                 R.drawable.ic_settings, /* selectsMode= */ null);
-        BarItem cinemaView = new BarItem(
-                activity.getString(R.string.xr_bar_cinema_view),
+        BarItem focusView = new BarItem(
+                activity.getString(R.string.xr_focus),
                 R.drawable.ic_xr_cinema_view, /* selectsMode= */ null);
-        cinemaView.hasOptions = true;
         BarItem stats = new BarItem(
                 activity.getString(R.string.xr_bar_stats),
                 R.drawable.ic_xr_diagnostics, /* selectsMode= */ null);
@@ -1520,14 +1445,14 @@ public class XrStreamPresenter {
         game.onTap = () -> onModeTileTapped(game);
         movie.onTap = () -> onModeTileTapped(movie);
         settings.onTap = this::toggleSessionSettings;
-        cinemaView.onTap = this::onCinemaTileTapped;
+        focusView.onTap = this::onFocusTapped;
         stats.onTap = this::onStatsTileTapped;
         if (dump != null) {
             dump.onTap = this::requestHostDebugDump;
         }
         disconnect.onTap = this::requestDisconnect;
         settingsItem = settings;
-        cinemaItem = cinemaView;
+        focusItem = focusView;
         statsItem = stats;
         dumpItem = dump;
 
@@ -1538,7 +1463,7 @@ public class XrStreamPresenter {
         barItems.add(game);
         barItems.add(movie);
         barItems.add(settings);
-        barItems.add(cinemaView);
+        barItems.add(focusView);
         barItems.add(stats);
         barItems.add(disconnect);
         if (dump != null) {
@@ -1630,7 +1555,6 @@ public class XrStreamPresenter {
         }
         hostActivityStarted = true;
         dockController.updateDockGazeTracking();
-        cinemaController.applyCinemaBackground();
         devicePerformanceSampler.resetCpuBaseline();
         glanceStrip.reconcileGlanceLoadTicker();
         modeOptionsPane.reconcileClientOptionsStatusTicker();
@@ -1639,7 +1563,6 @@ public class XrStreamPresenter {
 
     /** Stop all passive load sampling while the streaming Activity is backgrounded. */
     public void onHostActivityStopped() {
-        cinemaController.restoreCinemaBackground();
         hostActivityStarted = false;
         dockController.updateDockGazeTracking();
         dockController.resetRevealAttention();
@@ -1795,58 +1718,81 @@ public class XrStreamPresenter {
                 && !transitionInProgress;
     }
 
-    private void onCinemaTileTapped() {
-        if (!settingsControlsEnabled() || !controlTransportOpen()) {
-            return;
-        }
-        long now = android.os.SystemClock.uptimeMillis();
-        if (!shouldAcceptControlToggle(now, lastCinemaTileTapMs)) {
-            return;
-        }
-        lastCinemaTileTapMs = now;
-        if (!cinemaController.isExpanded()) {
-            onCinemaActionTapped();
-            return;
-        }
-        controlUiState.toggle(XrControlUiState.Surface.CINEMA_OPTIONS);
-        applyControlUiState(true, "cinema options");
+    public void setFocusSupported(boolean supported, boolean hdrSupported) {
+        focusSupported = supported && hostControlExtensionsSupported;
+        focusHdrSupported = focusSupported && hdrSupported;
+        syncFocus();
     }
 
-    private void onCinemaActionTapped() {
-        if (!settingsControlsEnabled() || !controlTransportOpen()) {
-            return;
-        }
-        long now = android.os.SystemClock.uptimeMillis();
-        if (!shouldAcceptControlToggle(now, lastCinemaActionTapMs)) {
-            return;
-        }
-        lastCinemaActionTapMs = now;
-        if (surfaceEntity == null || surfaceEntity.isDisposed()) {
-            cinemaController.restoreCinemaBackground();
-            cinemaController.resetViewState();
-            if (cinemaItem != null) {
-                cinemaItem.setSelected(false);
+    private boolean focusAvailable() {
+        Game game = hostGame();
+        return focusSupported && (game == null || !game.isStreamHdrActive() || focusHdrSupported)
+                && FocusControl.available(currentPresenterMode,
+                        gameWireMode == MoonBridge.SBS_MODE_GAME_SBS
+                        && gameSourceState.status(gameProviderV1Supported, gameWireMode)
+                                == GameStereoSourceState.Status.READY);
+    }
+
+    private boolean sendFocusCommand(int action) {
+        int next = focusSequence % 65535 + 1;
+        if (!MoonBridge.sendFocus(action, next)) return false;
+        focusSequence = next;
+        return true;
+    }
+
+    private void syncFocus() {
+        liveQualityHandler.removeCallbacks(focusStatusPoll);
+        boolean connected = focusSupported && streamPresentationReady && controlTransportOpen();
+        boolean route = connected && focusAvailable();
+        if (connected) {
+            // A subscription observes route changes even while Focus is off.
+            if (focusSequence == 0) sendFocusCommand(2);
+            long value = MoonBridge.getFocusStatus();
+            int generation = (int) (value >>> 32);
+            int mode = (int) (value >>> 8) & 255;
+            int state = (int) value & 255;
+            // Reject replies from a superseded presentation, including wraparound.
+            boolean current = generation != 0 && ((value >>> 16) & 65535) == focusSequence
+                    && (currentPresenterMode == PresentationMode.HOST_SBS_AI
+                        ? mode == MoonBridge.SBS_MODE_AI && (lastPresentationStateGeneration == 0
+                            || generation - lastPresentationStateGeneration >= 0)
+                        : mode == MoonBridge.SBS_MODE_GAME_SBS
+                            && generation == confirmedGamePresentationGeneration);
+            if (current) {
+                focusReady = state != 0;
+                focusEnabled = route && state == 2 && focusRequested;
+            } else if (((value >>> 16) & 65535) == focusSequence) {
+                focusEnabled = false;
+                focusReady = false;
             }
-            modeOptionsPane.updateCinemaOptionsView();
-            return;
+            liveQualityHandler.postDelayed(focusStatusPoll, 150);
         }
+        if (!route || !focusReady) {
+            focusEnabled = false;
+            if (focusRequested && controlTransportOpen() && sendFocusCommand(0)) focusRequested = false;
+            if (!route) focusReady = false;
+        }
+        if (focusItem != null && focusItem.tapTarget != null) {
+            focusItem.setEnabled(settingsControlsEnabled() && route && focusReady);
+            focusItem.setSelected(focusEnabled);
+        }
+    }
+
+    private void setFocus(boolean enabled) {
+        if (sendFocusCommand(enabled ? 1 : 0)) {
+            focusRequested = enabled;
+        } else {
+            android.widget.Toast.makeText(activity, R.string.xr_focus_failure,
+                    android.widget.Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    private void onFocusTapped() {
+        if (!settingsControlsEnabled() || !controlTransportOpen() || !streamPresentationReady
+                || modeSwitchInProgress || isStreamQualityTransactionBusy()
+                || !focusReady || !focusAvailable()) return;
+        setFocus(!focusRequested);
         dockController.revealDockTemporarily();
-        if (cinemaController.isExpanded()) {
-            cinemaController.restoreCinemaBackground();
-            cinemaController.restoreCinemaView();
-            if (controlUiState.getVisibleSurface() == XrControlUiState.Surface.CINEMA_OPTIONS) {
-                controlUiState.close();
-                applyControlUiState(true, "exit cinema");
-            }
-        }
-        else {
-            cinemaController.applyCinemaViewPreset();
-            cinemaController.applyCinemaBackground();
-        }
-        if (cinemaItem != null) {
-            cinemaItem.setSelected(cinemaController.isExpanded());
-        }
-        modeOptionsPane.updateCinemaOptionsView();
     }
 
     /** Direct dock action: Stats remains independent of every contextual settings surface. */
@@ -1909,8 +1855,7 @@ public class XrStreamPresenter {
             hostTelemetrySubscription.reconcile();
         }
 
-        boolean showModeOptions = visible == XrControlUiState.Surface.MODE_OPTIONS
-                || visible == XrControlUiState.Surface.CINEMA_OPTIONS;
+        boolean showModeOptions = visible == XrControlUiState.Surface.MODE_OPTIONS;
         modeOptionsPane.applyVisibility(showModeOptions);
 
         boolean showSessionSettings = visible == XrControlUiState.Surface.SESSION_SETTINGS;
@@ -1922,8 +1867,8 @@ public class XrStreamPresenter {
         if (settingsItem != null) {
             settingsItem.setSelected(visible == XrControlUiState.Surface.SESSION_SETTINGS);
         }
-        if (cinemaItem != null) {
-            cinemaItem.setSelected(cinemaController.isExpanded());
+        if (focusItem != null) {
+            focusItem.setSelected(focusEnabled);
         }
         if (statsItem != null) {
             statsItem.setSelected(showStats);
@@ -1941,26 +1886,6 @@ public class XrStreamPresenter {
                 item.setOptionsOpen(item.selectsMode.name().equals(openModeId));
             }
         }
-        if (cinemaItem != null) {
-            cinemaItem.setOptionsOpen(controlUiState.getVisibleSurface()
-                    == XrControlUiState.Surface.CINEMA_OPTIONS);
-        }
-    }
-
-    private boolean onCinemaEnvironmentSelected(String value) {
-        if (!cinemaController.isExpanded() || !sessionControlsEnabled || !controlTransportOpen()
-                || controlUiState.getVisibleSurface() != XrControlUiState.Surface.CINEMA_OPTIONS) {
-            return false;
-        }
-        PreferenceConfiguration.CinemaEnvironment selected =
-                PreferenceConfiguration.CinemaEnvironment.fromPreferenceValue(value);
-        if (selected != prefConfig.cinemaEnvironment) {
-            prefConfig.cinemaEnvironment = selected;
-            PreferenceConfiguration.setCinemaEnvironment(activity, selected);
-            cinemaController.restoreCinemaBackground();
-            cinemaController.applyCinemaBackground();
-        }
-        return true;
     }
 
     private String moviePictureFormatId() {
@@ -2175,7 +2100,9 @@ public class XrStreamPresenter {
      * Repeated calls are local no-ops and delayed UI/retry work cannot reopen the subscription.
      */
     public void onConnectionStopping() {
-        cinemaController.restoreCinemaBackground();
+        liveQualityHandler.removeCallbacks(focusStatusPoll);
+        focusEnabled = focusRequested = focusReady = false;
+        focusSequence = 0;
         if (controlTransportClosing || presenterDestroyed) {
             return;
         }
@@ -2278,9 +2205,7 @@ public class XrStreamPresenter {
 
         streamPresentationReady = true;
         hostTelemetrySubscription.reconcile();
-        // A Cinema View resumed from a settings restart applies its background once the control
-        // transport is open; an already applied override makes this a no-op.
-        cinemaController.applyCinemaBackground();
+        syncFocus();
         for (BarItem item : barItems) {
             if (item.selectsMode != null) {
                 item.setEnabled(settingsControlsEnabled() && XrPresentationPolicy.isPresentationModeSupported(
@@ -2792,6 +2717,7 @@ public class XrStreamPresenter {
                 activity.getIntent().removeExtra(EXTRA_GAME_WIDEN_QUALITY);
             }
             invalidateGameSourceProof();
+            syncFocus();
             modeOptionsPane.updateGameSourceViews();
         }
         armLiveQualityAckTimeout();
@@ -3426,6 +3352,7 @@ public class XrStreamPresenter {
         }
         boolean transportChanged = gameWireMode != pendingDesiredWireMode;
         gameWireMode = pendingDesiredWireMode;
+        liveQualityHandler.post(this::syncFocus);
         boolean changedGeneration = confirmedGamePresentationGeneration != lastPresentationStateGeneration;
         confirmedGamePresentationGeneration = lastPresentationStateGeneration;
         gameSourceState.confirmPresentation(Integer.toUnsignedLong(lastPresentationStateGeneration),
@@ -3558,6 +3485,7 @@ public class XrStreamPresenter {
      * is still running, so they are left to the caller.
      */
     private void resetPendingVideoModeRequest() {
+        if (focusSupported) liveQualityHandler.post(this::syncFocus);
         liveQualityChangeInProgress = false;
         liveQualityConfirmations.clear();
         pendingVideoModeRequestId = -1;
@@ -3784,6 +3712,7 @@ public class XrStreamPresenter {
             activity.getIntent().removeExtra(EXTRA_GAME_WIDEN_QUALITY);
         }
         currentPresenterMode = nextMode;
+        liveQualityHandler.post(this::syncFocus);
         // Same-wire and deferred Client SBS switches can commit without a live-quality ACK.
         // Release the scoped window preference here too when the committed producer changes.
         videoSurfaceOwner.applyFrameRatePreference();
@@ -4115,15 +4044,13 @@ public class XrStreamPresenter {
         // The Game callback persists the mode through an app/session-guarded editor. This store
         // owns only per-PC geometry, so a finishing Game cannot overwrite a replacement app's
         // presentation mode.
-        viewStateStore.saveHeight(cinemaController.durableHeightMeters());
+        viewStateStore.saveHeight(panelHeightMeters);
     }
 
     /**
      * Snapshots the live rendered geometry before a settings restart tears down SceneCore. The replacement
      * Activity consumes this transient Intent state, preserving both physical size and apparent
-     * size from the screen's real-world distance. An applied Cinema View preset travels with its
-     * restore target, so the replacement resumes Cinema instead of adopting its height as the
-     * durable per-PC height.
+     * size from the screen's real-world distance.
      */
     public void captureReconnectViewState(Intent reconnectIntent) {
         reconnectIntent.putExtra(EXTRA_GAME_WIDEN_FAILURE,
@@ -4155,18 +4082,12 @@ public class XrStreamPresenter {
 
         panelHeightMeters = XrReconnectViewState.effectiveHeight(
                 shapeHeight, realWorldScaleY, panelHeightMeters);
-        viewStateStore.saveHeight(cinemaController.durableHeightMeters());
+        viewStateStore.saveHeight(panelHeightMeters);
         XrReconnectViewState handoff = new XrReconnectViewState(panelHeightMeters, realWorldPose);
-        boolean cinemaViewExpanded = cinemaController.isExpanded();
-        if (cinemaViewExpanded) {
-            handoff = handoff.withCinemaRestore(cinemaController.restoreHeightMeters(),
-                    cinemaController.restorePose());
-        }
         handoff.writeTo(reconnectIntent);
         LimeLog.info("XR: captured reconnect view at height "
                 + panelHeightMeters + " m"
-                + (realWorldPose != null ? " with real-world pose" : "")
-                + (cinemaViewExpanded ? " in Cinema View" : ""));
+                + (realWorldPose != null ? " with real-world pose" : ""));
     }
 
     /** Host mode that must be part of launch/resume so decoder frame 1 matches the XR surface. */
@@ -4287,6 +4208,7 @@ public class XrStreamPresenter {
             return;
         }
         applyContentColorMetadata();
+        syncFocus();
         updateGlancePanel();
     }
 
@@ -4658,8 +4580,10 @@ public class XrStreamPresenter {
         if (presenterDestroyed) {
             return;
         }
-        cinemaController.restoreCinemaBackground();
         presenterDestroyed = true;
+        liveQualityHandler.removeCallbacks(focusStatusPoll);
+        focusEnabled = focusRequested = focusReady = false;
+        focusSequence = 0;
         statsUi.cancelStatsPanelFit();
         depthStatusOverlay.cancelPendingShowAndHide();
         videoSurfaceOwner.releaseWindowPreference();
@@ -4680,7 +4604,7 @@ public class XrStreamPresenter {
         invalidateGameSourceProof();
         gameSourceState.leaveGame();
         resetVideoModeStateForTeardown();
-        viewStateStore.saveHeight(cinemaController.durableHeightMeters());
+        viewStateStore.saveHeight(panelHeightMeters);
         if (surfaceEntity != null) {
             if (!surfaceEntity.isDisposed()) {
                 surfaceEntity.dispose();
@@ -4700,13 +4624,9 @@ public class XrStreamPresenter {
         videoSurfaceOwner.clear();
         statsUi.releaseViews();
         settingsItem = null;
-        cinemaItem = null;
-        modeOptionsPane.releaseCinemaViews();
+        focusItem = null;
         statsItem = null;
         dumpItem = null;
-        cinemaController.resetViewState();
-        lastCinemaTileTapMs = 0L;
-        lastCinemaActionTapMs = 0L;
         modeOptionsPane.releaseViews();
         pendingDecoderTransitionMode = null;
         clientSbsHdrTransitionInProgress = false;

@@ -91,6 +91,7 @@ public final class XrSessionSettingsController {
      * The 3D strength of each mode that has one. It is not part of the staged quality: a change
      * applies to the running stream at once and is saved on its own, with no reconnect.
      */
+    private final EnumMap<PresentationMode, Integer> volumes = new EnumMap<>(PresentationMode.class);
     private final EnumMap<PresentationMode, Float> zeroAdjustments = new EnumMap<>(PresentationMode.class);
     private final EnumMap<PresentationMode, Float> stereoStrengths =
             new EnumMap<>(PresentationMode.class);
@@ -192,6 +193,13 @@ public final class XrSessionSettingsController {
             if (StereoStrength.appliesTo(mode)) {
                 SharedPreferences settings = snapshot.preferencesForMode(mode);
                 stereoStrengths.put(mode, readStereoStrength(settings));
+                if (StereoStrength.isHostApplied(mode)) {
+                    try {
+                        volumes.put(mode, StereoStrength.volume(settings.getInt(StereoStrength.VOLUME_KEY, 100)));
+                    } catch (ClassCastException invalid) {
+                        volumes.put(mode, 100);
+                    }
+                }
                 try {
                     zeroAdjustments.put(mode, StereoStrength.sanitizeZero(settings.getFloat(StereoStrength.ZERO_KEY, 0f)));
                 } catch (ClassCastException invalid) {
@@ -696,7 +704,12 @@ public final class XrSessionSettingsController {
                 stereoStrengths.get(PresentationMode.CLIENT_SBS_AI), hostSupport,
                 getZeroAdjustment(PresentationMode.HOST_SBS_AI),
                 getZeroAdjustment(PresentationMode.GAME_3D),
-                getZeroAdjustment(PresentationMode.CLIENT_SBS_AI));
+                getZeroAdjustment(PresentationMode.CLIENT_SBS_AI),
+                getVolume(PresentationMode.HOST_SBS_AI), getVolume(PresentationMode.GAME_3D));
+    }
+
+    public int getVolume(PresentationMode mode) {
+        return volumes.getOrDefault(mode, 100);
     }
 
     /**
@@ -714,15 +727,21 @@ public final class XrSessionSettingsController {
     }
 
     public boolean setStereoStrength(PresentationMode mode, float strength, float zero) {
+        return setStereoControls(mode, strength, zero, getVolume(mode));
+    }
+
+    public boolean setStereoControls(PresentationMode mode, float strength, float zero, int volume) {
         float current = requireStereoStrength(mode);
+        int percent = StereoStrength.isHostApplied(mode) ? StereoStrength.volume(volume) : 100;
         if (!Float.isFinite(strength) || !Float.isFinite(zero)) {
             throw new IllegalArgumentException("3D strength must be finite");
         }
         float next = StereoStrength.sanitize(strength);
         float adjustment = StereoStrength.sanitizeZero(zero);
-        if (next == current && getZeroAdjustment(mode) == adjustment) {
+        if (next == current && getZeroAdjustment(mode) == adjustment && getVolume(mode) == percent) {
             return false;
         }
+        if (StereoStrength.isHostApplied(mode)) volumes.put(mode, percent);
         stereoStrengths.put(mode, next);
         zeroAdjustments.put(mode, adjustment);
         return true;
@@ -734,9 +753,13 @@ public final class XrSessionSettingsController {
         if (expectedLocalSessionId == null) {
             return false;
         }
-        return store.edit(pc, app, expectedLocalSessionId).setModeValue(mode,
+        SessionSettingsStore.Editor editor = store.edit(pc, app, expectedLocalSessionId).setModeValue(mode,
                 StereoStrength.PREFERENCE_KEY, strength, StereoStrength.DEFAULT)
-                .setModeValue(mode, StereoStrength.ZERO_KEY, getZeroAdjustment(mode), 0f).commit();
+                .setModeValue(mode, StereoStrength.ZERO_KEY, getZeroAdjustment(mode), 0f);
+        if (StereoStrength.isHostApplied(mode)) {
+            editor.setModeValue(mode, StereoStrength.VOLUME_KEY, getVolume(mode), 100);
+        }
+        return editor.commit();
     }
 
     private float requireStereoStrength(PresentationMode mode) {

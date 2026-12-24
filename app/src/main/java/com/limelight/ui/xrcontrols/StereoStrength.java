@@ -23,6 +23,16 @@ import java.util.Locale;
  * <p>Stateless; safe from any thread.</p>
  */
 public final class StereoStrength {
+    public static final String VOLUME_KEY = "xr_stereo_volume_percent";
+
+    public static final int VOLUME_MAX = 350;
+    public static final int VOLUME_STEP = 5;
+
+    public static int volume(int percent) {
+        int bounded = Math.max(0, Math.min(VOLUME_MAX, percent));
+        return ((bounded + VOLUME_STEP / 2) / VOLUME_STEP) * VOLUME_STEP;
+    }
+
     public static final float DEFAULT = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     public static final float MIN = ClientSbsV2CoordinateContract.MIN_POP_STRENGTH;
     public static final float MAX = ClientSbsV2CoordinateContract.MAX_POP_STRENGTH;

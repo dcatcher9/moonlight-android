@@ -9,6 +9,24 @@ import java.util.List;
 
 @Implements(value = com.limelight.nvstream.jni.MoonBridge.class, isInAndroidSdk = false)
 public class ShadowMoonBridge {
+    public static final List<Integer> focusRequests = new ArrayList<>();
+    public static boolean focusSuccess = true;
+
+    public static long focusStatus;
+    public static int focusSequence;
+
+    @Implementation public static long getFocusStatus() { return focusStatus; }
+
+    @Implementation public static boolean sendFocus(int value, int sequence) {
+        if (value != 2) focusRequests.add(value);
+        if (focusSuccess) focusSequence = sequence;
+        return focusSuccess;
+    }
+
+    public static void reportFocus(int status) {
+        focusStatus = (1L << 32) | ((long) focusSequence << 16) | (1 << 8) | status;
+    }
+
     public static int decoderFps;
 
     @Implementation public static void setVideoDecoderFrameRate(int fps) { decoderFps = fps; }
@@ -183,6 +201,19 @@ public class ShadowMoonBridge {
         return hostSbsStrengthResult;
     }
 
+    @Implementation
+    public static boolean isHostSbsVolumeSupported() { return false; }
+
+    @Implementation
+    public static int sendHostSbsVolume(int source, float strength, int zero, int volume) {
+        hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength), zero, volume});
+        return hostSbsStrengthResult;
+    }
+
+    public static int lastVolume() {
+        return hostSbsStrengthCalls.get(hostSbsStrengthCalls.size() - 1)[3];
+    }
+
     public static int lastZeroStep() {
         return hostSbsStrengthCalls.get(hostSbsStrengthCalls.size() - 1)[2];
     }
@@ -200,6 +231,9 @@ public class ShadowMoonBridge {
 
     @Resetter
     public static void reset() {
+        focusRequests.clear();
+        focusStatus = focusSequence = 0;
+        focusSuccess = true;
         decoderFps = 0;
         hostSbsTelemetryResults.clear();
         hostSbsTelemetryEnabledCalls.clear();

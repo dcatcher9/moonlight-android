@@ -501,7 +501,7 @@ public final class XrStreamPresenterViewTest {
         assertEquals("Client AI 3D", activity.getString(R.string.xr_bar_client_ai_3d));
         assertEquals("Game 3D", activity.getString(R.string.xr_bar_game_3d));
         assertEquals("Movie 3D", activity.getString(R.string.xr_bar_movie_3d));
-        assertEquals("Cinema", activity.getString(R.string.xr_bar_cinema_view));
+        assertEquals("Focus", activity.getString(R.string.xr_focus));
         controller.destroy();
     }
 

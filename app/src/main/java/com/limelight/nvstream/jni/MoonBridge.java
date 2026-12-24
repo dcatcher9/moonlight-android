@@ -428,6 +428,8 @@ public class MoonBridge {
     /** True once the host's SDP advertised Host SBS strength v1 on an encrypted control stream. */
     public static native boolean isHostSbsStrengthSupported();
     public static native boolean isHostSbsDepthPadSupported();
+    public static native boolean isHostSbsVolumeSupported();
+    public static native int sendHostSbsVolume(int source, float strength, int zeroHundredths, int volume);
     public static native int sendHostSbsDepthPad(int source, float strength, int zeroHundredths);
     /** Sources of {@link #sendHostSbsStrength}: whose strength the value is. */
     public static final int HOST_SBS_STRENGTH_SOURCE_HOST_AI = 0;
@@ -468,6 +470,12 @@ public class MoonBridge {
     public static final int SBS_MODE_AI = 1;  // Host AI depth; 2W x H frame.
     public static final int SBS_MODE_GAME_MONO = 2; // Armed provider; ordinary W x H frame.
     public static final int SBS_MODE_GAME_SBS = 3; // Exact provider SBS or duplicate-eye fallback.
+    public static final int LI_FF_FOCUS_HDR_V1 = 0x00800000;
+    public static final int LI_FF_FOCUS_V1 = 0x01000000;
+    public static final int LI_FF_FOCUS_STATUS_V2 = 0x00400000;
+    public static native boolean sendFocus(int mode, int sequence);
+    public static native long getFocusStatus();
+
     public static final int LI_FF_GAME_PROVIDER_V1 = 0x02000000;
     public static final int GAME_SOURCE_WAITING = 0;
     public static final int GAME_SOURCE_READY = 1;

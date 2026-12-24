@@ -27,7 +27,8 @@ public class PreferenceConfiguration {
     public enum CinemaEnvironment {
         BLACK("black"),
         SYSTEM("system"),
-        PASSTHROUGH("passthrough");
+        PASSTHROUGH("passthrough"),
+        AMBIENT("ambient");
 
         public final String preferenceValue;
 

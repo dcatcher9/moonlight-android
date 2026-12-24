@@ -176,7 +176,8 @@ final class XrCinemaController {
             Session targetSession = host.session();
             cinemaBackgroundSession = targetSession;
             cinemaBackgroundOverride = new XrCinemaEnvironmentOverride(SessionExt.getScene(host.session()),
-                    prefConfig.cinemaEnvironment,
+                    prefConfig.cinemaEnvironment == PreferenceConfiguration.CinemaEnvironment.AMBIENT
+                            ? PreferenceConfiguration.CinemaEnvironment.BLACK : prefConfig.cinemaEnvironment,
                     () -> cinemaViewExpanded && host.hostActivityStarted() && host.controlTransportOpen()
                             && host.session() == targetSession && cinemaBackgroundOverride != null
                             && cinemaBackgroundOverride.belongsTo(SessionExt.getScene(host.session())),

@@ -89,8 +89,9 @@ public final class XrSettingsApplyCoordinatorTest {
         strengths.put(CLIENT_AI, clientAi);
         when(host.controller.getStereoStrength(any())).thenAnswer(
                 call -> strengths.get(call.<com.limelight.ui.PresentationMode>getArgument(0)));
-        when(host.controller.setStereoStrength(any(), org.mockito.ArgumentMatchers.anyFloat(),
-                org.mockito.ArgumentMatchers.anyFloat()))
+        when(host.controller.getVolume(any())).thenReturn(100);
+        when(host.controller.setStereoControls(any(), org.mockito.ArgumentMatchers.anyFloat(),
+                org.mockito.ArgumentMatchers.anyFloat(), org.mockito.ArgumentMatchers.anyInt()))
                 .thenAnswer(call -> {
                     Float next = call.getArgument(1);
                     return !next.equals(strengths.put(call.getArgument(0), next));
@@ -122,6 +123,18 @@ public final class XrSettingsApplyCoordinatorTest {
                 coordinator.hostSbsStrengthSupport());
         // The Client AI 3D value never goes to the host.
         assertTrue(host.clientStrengths.isEmpty());
+    }
+
+    @Test public void volumeNegotiationSendsEachSavedTriplet() {
+        stubStereoStrengths(2f, 1.6f, 2.5f);
+        when(host.controller.getVolume(GAME)).thenReturn(175);
+        coordinator.onConnectionStarted(true, true, true);
+        assertEquals(2, sentCount());
+        assertEquals(175, com.limelight.shadows.ShadowMoonBridge.lastVolume());
+        assertTrue(coordinator.controlActionListener().onStereoControlsSelected(HOST_AI, 3.2f, 0f, 195));
+        advance(33);
+        assertEquals(195, com.limelight.shadows.ShadowMoonBridge.lastVolume());
+        assertFalse(coordinator.controlActionListener().onStereoControlsSelected(HOST_AI, 2f, 0f, 351));
     }
 
     @Test public void padNegotiationSendsPositionAndStrengthTogether() {

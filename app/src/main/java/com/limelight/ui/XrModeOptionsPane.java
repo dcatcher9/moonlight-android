@@ -41,7 +41,7 @@ import java.util.Locale;
 
 /**
  * The reusable contextual panel beneath the dock: its SceneCore panel and host view, the
- * per-mode quality controls and source cards, the Cinema options it also renders, the
+ * per-mode quality controls and source cards, the
  * incremental refresh, the bounded content-height fit and the Client status ticker.
  * {@link XrStreamPresenter} owns the mode state machine and every decision the controls lead
  * to; this class reads that state live through {@link Host} each time it renders or refreshes.
@@ -76,7 +76,7 @@ final class XrModeOptionsPane {
         StereoStrengthModel stereoStrengthModel();
 
         /** Applies and saves a strength the viewer chose; returns true when it was taken. */
-        boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero);
+        boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero, int volume);
 
         String modeLabel(PresentationMode mode);
 
@@ -93,12 +93,6 @@ final class XrModeOptionsPane {
         String moviePictureFormatId();
 
         boolean onMoviePictureFormatSelected(String choiceId);
-
-        boolean cinemaExpanded();
-
-        boolean onCinemaEnvironmentSelected(String value);
-
-        void onCinemaActionTapped();
 
         float panelHeightMeters();
 
@@ -158,8 +152,6 @@ final class XrModeOptionsPane {
             modeOptionsStatusHandler.postDelayed(this, 1000L);
         }
     };
-    private XrChoiceGroup cinemaEnvironmentChoiceGroup;
-    private Button cinemaActionButton;
     private PresentationMode renderedModeOptionsMode;
     private XrResolutionSelector modeResolutionSelector;
     private XrSegmentedLadder modeFpsLadder;
@@ -255,10 +247,6 @@ final class XrModeOptionsPane {
             return;
         }
         clearModeOptionsReferences();
-        if (controlUiState.getVisibleSurface() == XrControlUiState.Surface.CINEMA_OPTIONS) {
-            renderCinemaOptions();
-            return;
-        }
         PresentationMode mode;
         try {
             mode = PresentationMode.valueOf(controlUiState.getModeOptionsId());
@@ -352,73 +340,6 @@ final class XrModeOptionsPane {
         attachContextualOptions(root);
     }
 
-    private void renderCinemaOptions() {
-        LinearLayout root = new LinearLayout(activity);
-        root.setOrientation(LinearLayout.VERTICAL);
-        int padding = dimen(R.dimen.xr_space_lg);
-        root.setPadding(padding, dimen(R.dimen.xr_space_md),
-                padding, dimen(R.dimen.xr_space_md));
-        LinearLayout header = createContextualOptionsHeader();
-        addContextualOptionsHeading(header, activity.getString(R.string.xr_bar_cinema_view),
-                host.cinemaExpanded());
-        root.addView(header);
-
-        LinearLayout environmentCard = card(padding);
-        LinearLayout.LayoutParams cardParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        cardParams.topMargin = dimen(R.dimen.xr_space_md);
-        root.addView(environmentCard, cardParams);
-
-        TextView title = controlText(activity.getString(R.string.xr_cinema_environment),
-                R.dimen.xr_text_emphasis, paletteColor(R.color.xr_text_primary));
-        title.setPadding(0, 0, 0, dimen(R.dimen.xr_space_sm));
-        environmentCard.addView(title);
-        cinemaEnvironmentChoiceGroup = new XrChoiceGroup(activity);
-        XrChoiceGroup choices = cinemaEnvironmentChoiceGroup;
-        cinemaEnvironmentChoiceGroup.setChoices(
-                activity.getResources().getTextArray(R.array.xr_cinema_environment_names),
-                activity.getResources().getTextArray(R.array.xr_cinema_environment_values),
-                prefConfig.cinemaEnvironment.preferenceValue, null,
-                value -> choices == cinemaEnvironmentChoiceGroup
-                        && host.onCinemaEnvironmentSelected(value));
-        environmentCard.addView(cinemaEnvironmentChoiceGroup, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        TextView hint = controlText(activity.getString(R.string.xr_cinema_environment_hint),
-                R.dimen.xr_text_title, paletteColor(R.color.xr_text_secondary));
-        hint.setPadding(0, dimen(R.dimen.xr_space_sm), 0, 0);
-        environmentCard.addView(hint);
-
-        cinemaActionButton = new Button(activity);
-        styleControlButton(cinemaActionButton);
-        cinemaActionButton.setText(R.string.xr_cinema_exit);
-        cinemaActionButton.setOnClickListener(ignored -> {
-            if (host.cinemaExpanded()) {
-                host.onCinemaActionTapped();
-            }
-        });
-        LinearLayout.LayoutParams actionParams = new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
-        actionParams.gravity = Gravity.END;
-        actionParams.topMargin = dimen(R.dimen.xr_space_md);
-        root.addView(cinemaActionButton, actionParams);
-        updateCinemaOptionsView();
-        attachContextualOptions(root);
-    }
-
-    void updateCinemaOptionsView() {
-        if (cinemaEnvironmentChoiceGroup != null) {
-            cinemaEnvironmentChoiceGroup.setEnabled(host.settingsControlsEnabled());
-            cinemaEnvironmentChoiceGroup.setSelectedValue(
-                    prefConfig.cinemaEnvironment.preferenceValue);
-        }
-        if (cinemaActionButton != null) {
-            cinemaActionButton.setEnabled(host.cinemaExpanded()
-                    && host.sessionControlsEnabled() && host.videoEntity() != null
-                    && !host.videoEntity().isDisposed());
-        }
-    }
-
-    /** Modes and Cinema share one scrollable contextual panel beneath the unchanged dock. */
     private void attachContextualOptions(LinearLayout root) {
         ScrollView scroll = new ScrollView(activity);
         scroll.setFillViewport(true);
@@ -688,19 +609,32 @@ final class XrModeOptionsPane {
                 activity.getString(R.string.xr_stereo_strength_title));
         stereoStrengthControl = new XrStrengthControl(activity);
         stereoStrengthControl.setOnStrengthChangedListener(
-                strength -> host.onStereoStrengthSelected(mode, strength, host.stereoStrengthModel().zeroFor(mode)));
+                strength -> host.onStereoStrengthSelected(mode, strength, host.stereoStrengthModel().zeroFor(mode), host.stereoStrengthModel().volumeFor(mode)));
         depthPad = new XrDepthPad(activity,
-                (strength, zero) -> host.onStereoStrengthSelected(mode, strength, zero));
+                (strength, zero) -> host.onStereoStrengthSelected(mode, strength, zero, host.stereoStrengthModel().volumeFor(mode)));
         card.addView(depthPad, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
         card.addView(stereoStrengthControl, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT,
                 LinearLayout.LayoutParams.WRAP_CONTENT));
+        depthPad.setVolumeListener(percent -> {
+            StereoStrengthModel model = host.stereoStrengthModel();
+            return model.hasVolume(mode) && host.onStereoStrengthSelected(mode, model.strengthFor(mode),
+                    model.zeroFor(mode), percent);
+        });
         stereoStrengthHintView = controlText("", R.dimen.xr_text_emphasis,
                 paletteColor(R.color.xr_text_secondary));
         stereoStrengthHintView.setPadding(0, dimen(R.dimen.xr_space_sm), 0, 0);
         card.addView(stereoStrengthHintView);
         updateStereoStrengthView();
+    }
+
+    private void resetStereoControls() {
+        PresentationMode mode = renderedModeOptionsMode;
+        if (mode != null && host.stereoStrengthModel().hasVolume(mode)
+                && host.onStereoStrengthSelected(mode, StereoStrength.DEFAULT, 0f, 100)) {
+            updateStereoStrengthView();
+        }
     }
 
     /**
@@ -722,6 +656,9 @@ final class XrModeOptionsPane {
             depthPad.setVisibility(showPad ? View.VISIBLE : View.GONE);
             scheduleModeOptionsPanelFit();
         }
+        boolean showVolume = model.hasVolume(mode);
+        if (showVolume != depthPad.showsVolume()) scheduleModeOptionsPanelFit();
+        depthPad.setVolume(showVolume ? model.volumeFor(mode) : 100, showVolume ? this::resetStereoControls : null);
         depthPad.setPosition(model.strengthFor(mode), model.zeroFor(mode));
         depthPad.setEnabled(showPad && host.sessionControlsEnabled());
         stereoStrengthControl.setVisibility(showPad ? View.GONE : View.VISIBLE);
@@ -729,6 +666,7 @@ final class XrModeOptionsPane {
         stereoStrengthControl.setEnabled(!showPad && adjustable && host.sessionControlsEnabled());
         boolean refused = model.isRefusedByHost(mode);
         int hint = refused ? R.string.xr_stereo_strength_host_unsupported
+                : showVolume ? R.string.xr_volume_hint
                 : mode == PresentationMode.HOST_SBS_AI ? R.string.xr_stereo_strength_host_hint
                 : mode == PresentationMode.GAME_3D ? R.string.xr_stereo_strength_game_hint
                 : R.string.xr_stereo_strength_client_hint;
@@ -755,8 +693,6 @@ final class XrModeOptionsPane {
         depthPad = null;
         stereoStrengthHintView = null;
         stereoStrengthHintText = 0;
-        cinemaEnvironmentChoiceGroup = null;
-        cinemaActionButton = null;
         renderedModeOptionsMode = null;
         modeResolutionSelector = null;
         modeFpsLadder = null;
@@ -1018,11 +954,6 @@ final class XrModeOptionsPane {
             modeOptionsPanel.dispose();
         }
         modeOptionsPanel = null;
-    }
-
-    void releaseCinemaViews() {
-        cinemaEnvironmentChoiceGroup = null;
-        cinemaActionButton = null;
     }
 
     void releaseViews() {

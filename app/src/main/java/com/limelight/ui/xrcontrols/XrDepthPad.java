@@ -29,6 +29,27 @@ public final class XrDepthPad extends LinearLayout {
     private final Pad pad;
     private int xStep = StereoStrength.toStep(StereoStrength.DEFAULT);
     private int yStep;
+    private final VolumeSlider volumeSlider;
+    private java.util.function.IntPredicate volumeListener;
+    private int volume = 100;
+
+    public void setVolumeListener(java.util.function.IntPredicate listener) {
+        volumeListener = listener;
+    }
+
+    public boolean showsVolume() {
+        return volumeSlider.getVisibility() == VISIBLE;
+    }
+
+    private Runnable resetControls;
+
+    public void setVolume(int percent, Runnable resetAll) {
+        volume = StereoStrength.volume(percent);
+        resetControls = resetAll;
+        volumeSlider.setVisibility(resetAll == null ? GONE : VISIBLE);
+        volumeSlider.sync();
+        refresh();
+    }
 
     public XrDepthPad(Context context, Listener listener) {
         super(context);
@@ -56,7 +77,10 @@ public final class XrDepthPad extends LinearLayout {
         reset.setAllCaps(false);
         reset.setFocusableInTouchMode(false);
         reset.setPadding(dp(32), 0, dp(32), 0);
-        reset.setOnClickListener(v -> select(StereoStrength.toStep(StereoStrength.DEFAULT), 0));
+        reset.setOnClickListener(v -> {
+            if (resetControls != null) resetControls.run();
+            else select(StereoStrength.toStep(StereoStrength.DEFAULT), 0);
+        });
         summary.addView(reset, new LayoutParams(LayoutParams.WRAP_CONTENT,
                 getResources().getDimensionPixelSize(R.dimen.xr_control_primary)));
         addView(summary, new LayoutParams(0, LayoutParams.WRAP_CONTENT, 0.48f));
@@ -64,6 +88,11 @@ public final class XrDepthPad extends LinearLayout {
         LayoutParams params = new LayoutParams(0, dp(496), 0.52f);
         params.leftMargin = dp(24);
         addView(pad, params);
+        volumeSlider = new VolumeSlider(context);
+        volumeSlider.setVisibility(GONE);
+        LayoutParams rail = new LayoutParams(dp(132), params.height);
+        rail.leftMargin = dp(24);
+        addView(volumeSlider, rail);
         refresh();
     }
 
@@ -89,7 +118,11 @@ public final class XrDepthPad extends LinearLayout {
     @Override public void setEnabled(boolean enabled) {
         super.setEnabled(enabled);
         pad.setEnabled(enabled);
-        if (!enabled) pad.endDrag();
+        volumeSlider.setEnabled(enabled);
+        if (!enabled) {
+            pad.endDrag();
+            volumeSlider.endDrag();
+        }
         setAlpha(enabled ? 1f : 0.5f);
         refresh();
     }
@@ -104,15 +137,156 @@ public final class XrDepthPad extends LinearLayout {
     }
 
     private void refresh() {
-        String label = getContext().getString(R.string.xr_pad_readout,
+        String label = getContext().getString(resetControls == null ? R.string.xr_pad_readout : R.string.xr_volume_pad_readout,
                 StereoStrength.label(StereoStrength.fromStep(xStep)),
                 (yStep > 0 ? "+" : "") + StereoStrength.label(yStep / 100f));
         value.setText(label);
         pad.setContentDescription(label);
-        reset.setEnabled(isEnabled() && (yStep != 0 || xStep != StereoStrength.toStep(StereoStrength.DEFAULT)));
-        reset.setTextColor(getContext().getColor(reset.isEnabled() ? R.color.xr_text_primary : R.color.xr_text_disabled));
+        updateReset();
         preview.invalidate();
         pad.invalidate();
+    }
+
+    private void updateReset() {
+        reset.setEnabled(isEnabled() && (volume != 100 || yStep != 0 || xStep != StereoStrength.toStep(StereoStrength.DEFAULT)));
+        reset.setTextColor(getContext().getColor(reset.isEnabled() ? R.color.xr_text_primary : R.color.xr_text_disabled));
+    }
+
+    /** One full-height gaze target. Pinching the grip preserves the initial finger offset. */
+    private final class VolumeSlider extends View {
+        private final Paint paint = labelPaint();
+        private final String title = getContext().getString(R.string.xr_volume);
+        private int pointer = -1;
+        private float offset;
+        private String readout = "";
+
+        VolumeSlider(Context context) {
+            super(context);
+            setClickable(true);
+            setFocusable(true);
+            setFocusableInTouchMode(false);
+            paint.setStrokeCap(Paint.Cap.ROUND);
+            paint.setTextSize(Math.min(getResources().getDimension(R.dimen.xr_text_title),
+                    paint.getTextSize() * dp(108) / Math.max(1f, paint.measureText(title))));
+        }
+
+        void sync() {
+            readout = volume + "%";
+            setContentDescription(title + " " + readout);
+            if (getVisibility() != VISIBLE) endDrag();
+            invalidate();
+        }
+
+        private float y(int percent) {
+            return getHeight() - dp(76) - (getHeight() - 2f * dp(76)) * percent / StereoStrength.VOLUME_MAX;
+        }
+
+        @Override protected void onDraw(Canvas canvas) {
+            float cx = getWidth() * .5f, cy = y(volume);
+            float top = y(StereoStrength.VOLUME_MAX), bottom = y(0);
+            float radius = getResources().getDimension(R.dimen.xr_radius_card);
+            paint.setColor(getContext().getColor(R.color.xr_surface_sunken));
+            canvas.drawRoundRect(0, 0, getWidth(), getHeight(), radius, radius, paint);
+            paint.setColor(getContext().getColor(R.color.xr_text_primary));
+            canvas.drawText(title, cx, dp(12) - paint.ascent(), paint);
+            canvas.drawText(readout, cx, getHeight() - dp(12) - paint.descent(), paint);
+            paint.setStrokeWidth(dp(10));
+            paint.setColor(getContext().getColor(R.color.xr_border));
+            canvas.drawLine(cx, top, cx, bottom, paint);
+            paint.setColor(getContext().getColor(R.color.xr_accent));
+            canvas.drawLine(cx, cy, cx, bottom, paint);
+            paint.setStrokeWidth(dp(3));
+            for (int p = 0; p <= StereoStrength.VOLUME_MAX; p += 50) {
+                paint.setColor(getContext().getColor(p == 100 ? R.color.xr_accent : R.color.xr_border));
+                float width = dp(p == 100 ? 21 : 10);
+                canvas.drawLine(cx - dp(18) - width, y(p), cx - dp(18), y(p), paint);
+                canvas.drawLine(cx + dp(18), y(p), cx + dp(18) + width, y(p), paint);
+            }
+            paint.setColor(getContext().getColor(R.color.xr_accent));
+            canvas.drawCircle(cx, cy, dp(isPressed() ? 29 : 26), paint);
+            paint.setColor(getContext().getColor(R.color.xr_surface_sunken));
+            canvas.drawLine(cx - dp(11), cy, cx + dp(11), cy, paint);
+        }
+
+        private boolean choose(int percent) {
+            int next = StereoStrength.volume(percent);
+            if (!isEnabled() || !showsVolume() || volumeListener == null || next == volume
+                    || !volumeListener.test(next)) return false;
+            volume = next;
+            sync();
+            updateReset();
+            return true;
+        }
+
+        private void move(float touchY) {
+            float travel = y(0) - y(StereoStrength.VOLUME_MAX);
+            if (travel > 0) choose(Math.round((y(0) - touchY + offset) * StereoStrength.VOLUME_MAX / travel));
+        }
+
+        void endDrag() {
+            if (pointer < 0) return;
+            pointer = -1;
+            setPressed(false);
+            if (getParent() != null) getParent().requestDisallowInterceptTouchEvent(false);
+            invalidate();
+        }
+
+        @Override protected void onDetachedFromWindow() {
+            endDrag();
+            super.onDetachedFromWindow();
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            if (!isEnabled()) return false;
+            int action = event.getActionMasked();
+            if (action == MotionEvent.ACTION_DOWN) {
+                pointer = event.getPointerId(0);
+                getParent().requestDisallowInterceptTouchEvent(true);
+                setPressed(true);
+                offset = event.getY() - y(volume);
+                if (Math.abs(offset) > dp(29)) offset = 0;
+                move(event.getY());
+                invalidate();
+            } else if (action == MotionEvent.ACTION_CANCEL) {
+                endDrag();
+            } else if (pointer >= 0) {
+                int index = event.findPointerIndex(pointer);
+                if (index < 0) endDrag();
+                else if (action == MotionEvent.ACTION_MOVE) move(event.getY(index));
+                else if ((action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_POINTER_UP)
+                        && index == event.getActionIndex()) {
+                    move(event.getY(index));
+                    endDrag();
+                    performClick();
+                }
+            }
+            return true;
+        }
+
+        @Override public boolean onKeyDown(int keyCode, KeyEvent event) {
+            if (keyCode == KeyEvent.KEYCODE_DPAD_UP) return choose(volume + StereoStrength.VOLUME_STEP);
+            if (keyCode == KeyEvent.KEYCODE_DPAD_DOWN) return choose(volume - StereoStrength.VOLUME_STEP);
+            if (keyCode == KeyEvent.KEYCODE_MOVE_HOME) return choose(100);
+            return super.onKeyDown(keyCode, event);
+        }
+
+        @Override public void onInitializeAccessibilityNodeInfo(android.view.accessibility.AccessibilityNodeInfo info) {
+            super.onInitializeAccessibilityNodeInfo(info);
+            info.setClassName(android.widget.SeekBar.class.getName());
+            info.setRangeInfo(android.view.accessibility.AccessibilityNodeInfo.RangeInfo.obtain(
+                    android.view.accessibility.AccessibilityNodeInfo.RangeInfo.RANGE_TYPE_INT,
+                    0, StereoStrength.VOLUME_MAX, volume));
+            info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS);
+        }
+
+        @Override public boolean performAccessibilityAction(int action, android.os.Bundle args) {
+            if (action == android.R.id.accessibilityActionSetProgress && args != null) {
+                float value = args.getFloat(android.view.accessibility.AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE,
+                        Float.NaN);
+                return Float.isFinite(value) && choose(Math.round(value));
+            }
+            return super.performAccessibilityAction(action, args);
+        }
     }
 
     /** Illustrative raw coordinates, anchored to the screen, independent of stream content. */
@@ -133,7 +307,7 @@ public final class XrDepthPad extends LinearLayout {
             // Keep both endpoints clear of the left edge and the viewer label at maximum depth.
             float plane = .46f * w;
             float span = .10f * w * StereoStrength.fromStep(xStep);
-            float subject = plane + span * (.2f + yStep / 100f);
+            float subject = plane + span * .2f + (resetControls == null ? span : .35f * w) * yStep / 100f;
             float far = subject - span;
             paint.setColor(getContext().getColor(R.color.xr_border));
             canvas.drawLine(.04f * w, base, .96f * w, base, paint);

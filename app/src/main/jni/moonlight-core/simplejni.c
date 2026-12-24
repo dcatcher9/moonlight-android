@@ -63,6 +63,18 @@ Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsDepthPadSupported(JNIEnv *en
     return LiIsHostSbsDepthPadSupported() ? JNI_TRUE : JNI_FALSE;
 }
 
+JNIEXPORT jboolean JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsVolumeSupported(JNIEnv *env, jclass clazz) {
+    return LiIsHostSbsVolumeSupported() ? JNI_TRUE : JNI_FALSE;
+}
+
+JNIEXPORT jint JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsVolume(JNIEnv *env, jclass clazz,
+        jint source, jfloat strength, jint adjustment, jint volume) {
+    if (source < 0 || source > HOST_SBS_STRENGTH_SOURCE_GAME) return -1;
+    return LiSendHostSbsVolume((uint8_t)source, strength, adjustment, volume);
+}
+
 JNIEXPORT jint JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsDepthPad(JNIEnv *env, jclass clazz,
         jint source, jfloat strength, jint adjustment) {

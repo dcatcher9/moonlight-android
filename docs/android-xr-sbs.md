@@ -58,8 +58,8 @@ rendered as SBS. Such a frame would be processed as one mono Client SBS input. O
 hosts that negotiate the decoded stream below the client request, Client SBS still produces the
 requested `W x H` matched-color/per-eye target by upscaling that lower-resolution input.
 
-2D, Host AI 3D, Game 3D and Movie 3D are direct MediaCodec-to-SceneCore paths. Do not insert a GL bridge,
-copy, or Client SBS dependency into them.
+2D, Host AI 3D, Game 3D and Movie 3D decode directly to SceneCore. Focus uses the same
+decoder surface and receives an opaque picture from the host.
 
 Regular Sunshine and Apollo are first-class compatibility hosts for **2D**, **Client AI 3D**, and
 manual **Movie 3D** interpretation. Game 3D remains the ordinary mono stream on these hosts too.
@@ -221,11 +221,17 @@ strength message is sent. The reliable encrypted control request `0x300E` is exa
 little-endian bytes: `{u8 version=1, u8 source, u16 reserved=0, f32 strength}`, where source `0` is
 Host AI 3D and `1` is Game 3D. With the additional exact SDP attribute
 `x-ss-video.hostSbsDepthPadVersion:1`, the same request carries version 2,
-signed adjustment hundredths in byte 2 and zero in byte 3. Older strength-capable
+signed adjustment hundredths in byte 2 and zero in byte 3. With the additional exact
+`x-ss-video.hostSbsVolumeVersion:1` attribute, both host modes send version 3 with
+the saved Volume in 5% steps in byte 3 (0–70 for 0–350%, default 100%). One pad and one slider
+share a session panel. Reset sends (2.00, 0.00, 100) in one request. At 90 Hz
+both modes coalesce the latest triplet every 22 ms. Client AI keeps its local pad.
+Older strength-capable
 hosts keep the horizontal slider and version 1. There is no acknowledgement. The host keeps the last value of each
 source for the whole session and uses the default until it receives one. The client therefore
 sends both saved pairs once when the control stream is up, a source's pair while its control
-moves (33 ms between pad sends, 200 ms for legacy sliders, always ending with the newest), and a source's value again on
+moves (22 ms between Host AI pad sends at 90 Hz, 33 ms for other pads, 200 ms for
+legacy sliders, always ending with the newest), and a source's value again on
 entering its mode when the host does not yet hold it. A failed send is not retried on a timer.
 
 The standard **Video frame pacing** list is the only decoder release-policy control. **Prefer lowest
@@ -1564,7 +1570,7 @@ host behavior and protocol are in
 [Virtual desktop interaction](https://github.com/dcatcher9/Apollo-3D/blob/master/docs/virtual-desktop.md).
 This client/host feature still requires live Galaxy XR verification.
 
-Keep **2D**, **Host AI 3D**, **Client AI 3D**, **Game 3D**, **Movie 3D**, Settings, Cinema, Stats,
+Keep **2D**, **Host AI 3D**, **Client AI 3D**, **Game 3D**, **Movie 3D**, Settings, Focus, Stats,
 and **Disconnect** visible in the dock. Host AI describes processing on the streaming computer;
 Client AI describes processing on this device. These are separate buttons with separate saved
 quality, not a combined AI tile with a second processor-selection step.
@@ -1596,28 +1602,17 @@ persisted so an in-place
 reconnect or activity recreation cannot silently clear it. All controls remain ordinary clickable
 Android `View`s grouped within their respective panel; never create one entity per control.
 
-**Cinema** follows the mode-tile interaction: the first tap enters its screen size/pose preset using
-the saved environment; tapping the active tile toggles its contextual row. The same passive chevron,
-header/card styling, connected choices, scrollable panel and fitting policy are reused. Cinema and
-mode options occupy the same lower `PanelEntity`; Settings remains mutually exclusive and Stats
-remains independent. **Exit Cinema** restores the screen and closes the Cinema row.
-
-The environment choices are **Black** (default), **System environment**, and **Passthrough**.
-`list_cinema_environment` persists this selection and is also available in Global Settings.
-Changing it during Cinema applies the background immediately without changing screen size/pose.
-Black requests an empty non-null app environment and zero passthrough; System environment clears
-the app environment preference and requests zero passthrough, using the environment selected in
-the headset settings. Full passthrough requests opacity one and leaves the environment preference
-untouched. The public [SceneCore environment API](https://developer.android.com/reference/kotlin/androidx/xr/scenecore/SpatialEnvironment)
-does not expose the headset vendor's named environment catalog.
-
-Video decoding and publication continue normally. Each override saves and later restores only the
-preferences it owns, preserving newer external preferences. It releases them before activity stop,
-disconnect and scene teardown; a same-activity foreground return reapplies the saved choice if
-Cinema remains active. Black/System require environment and passthrough control; Passthrough needs
-only passthrough control. If the required capabilities are unavailable, the screen preset remains
-usable. Runtime application is asynchronous. Temporary shell-controlled scene overrides remain
-removed.
+**Focus** is a session-only on/off tile on the existing dock. It requires Focus v1
+(0x01000000) and status v2 (0x00400000). HDR also requires 0x00800000.
+Encrypted reliable 0x300F carries version 2, action (0 off, 1 on, 2 subscribe) and
+a nonzero little-endian uint16 sequence. The host reports 0x3010 on changes with
+version 2, state (0 unavailable, 1 off, 2 drawn, 3 pending), echoed sequence,
+little-endian uint32 presentation generation and one-byte SBS mode. Only a
+matching drawn status selects the tile. A finished stereo export is unavailable.
+Host AI and confirmed host-depth Game 3D use one native-resolution person matte for both
+eyes. The host keeps people sharp over the blurred video. Decoder surfaces, colour metadata, screen pose and
+the headset environment stay unchanged. There is no background picker. The tile starts
+off and releases the request when the route loses support.
 
 Enum values in both Global Settings and the App Settings panel are ordinary buttons in one
 connected segmented surface, not radio dialogs or cycle-only rows. Compact choices use equal-width,

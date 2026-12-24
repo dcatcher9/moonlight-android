@@ -43,6 +43,21 @@ public class HostSbsStrengthSenderTest {
         }
     }
 
+    @Test public void volumeOnlyDragDeliversLastValueAndCancelsOnStop() {
+        List<Integer> values = new ArrayList<>();
+        HostSbsStrengthSender control = new HostSbsStrengthSender(
+                (strength, zero, volume) -> values.add(volume), scheduler);
+        control.onConnectionStarted(true, 2f, 0f, true, 100);
+        for (int i = 0; i <= 350; i += 5) control.onStrengthChanged(2f, 0f, true, i);
+        scheduler.advance(21);
+        assertEquals(Arrays.asList(100), values);
+        scheduler.advance(1);
+        control.onStrengthChanged(2f, 0f, true, 0);
+        control.onConnectionStopped();
+        scheduler.advance(100);
+        assertEquals(Arrays.asList(100, 350), values);
+    }
+
     private final List<Float> sent = new ArrayList<>();
     private final List<Integer> zeroSteps = new ArrayList<>();
     private boolean transportAccepts = true;
@@ -94,6 +109,32 @@ public class HostSbsStrengthSenderTest {
         assertEquals(3.5f, sent.get(sent.size() - 1), 0f);
         assertEquals(Integer.valueOf(20), zeroSteps.get(zeroSteps.size() - 1));
         assertTrue(scheduler.posted == null);
+    }
+
+    @Test
+    public void hostAi90HzCoalescesLatestPairAndReschedulesAcrossLiveRateChanges() {
+        sender.onConnectionStarted(true, 2f, 0f, true);
+        sender.onStrengthChanged(2.1f, .01f);
+        scheduler.advance(11);
+        sender.onStrengthChanged(2.2f, .02f, true);
+        scheduler.advance(10);
+        assertEquals(1, sent.size());
+        scheduler.advance(1);
+        assertEquals(Arrays.asList(2f, 2.2f), sent);
+        sender.onStrengthChanged(2.3f, .03f, true);
+        scheduler.advance(11);
+        sender.onStrengthChanged(2.4f, .04f, false);
+        scheduler.advance(21);
+        assertEquals(2, sent.size());
+        scheduler.advance(1);
+        assertEquals(Arrays.asList(0, 2, 4), zeroSteps);
+        assertTrue(scheduler.posted == null);
+        sender.onConnectionStarted(true, 2f);
+        sender.onStrengthChanged(2.5f, 0f, true);
+        scheduler.advance(199);
+        assertEquals(4, sent.size());
+        scheduler.advance(1);
+        assertEquals(5, sent.size());
     }
 
     @Test

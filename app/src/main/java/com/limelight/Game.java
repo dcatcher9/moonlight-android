@@ -3575,7 +3575,13 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         // Serverinfo and the host's SDP must both advertise the strength message.
         final boolean negotiatedHostSbsStrength = conn != null
                 && conn.isHostSbsStrengthV1Supported() && MoonBridge.isHostSbsStrengthSupported();
+        final boolean negotiatedFocus = negotiatedHostSbsStrength && negotiatedAtomicPresentationV2
+                && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_V1) != 0
+                && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_STATUS_V2) != 0;
+        final boolean negotiatedFocusHdr = negotiatedFocus
+                && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_HDR_V1) != 0;
         final boolean negotiatedDepthPad = negotiatedHostSbsStrength && MoonBridge.isHostSbsDepthPadSupported();
+        final boolean negotiatedVolume = negotiatedDepthPad && MoonBridge.isHostSbsVolumeSupported();
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3596,10 +3602,11 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     presenter.setAtomicPresentationV2Supported(
                             negotiatedAtomicPresentationV2);
                     presenter.setGameProviderV1Supported(negotiatedGameProviderV1);
+                    presenter.setFocusSupported(negotiatedFocus, negotiatedFocusHdr);
                 }
                 // Sends the saved Host AI 3D and Game 3D strengths before either mode can be
                 // entered on this connection.
-                xrSettingsApply.onConnectionStarted(negotiatedHostSbsStrength, negotiatedDepthPad);
+                xrSettingsApply.onConnectionStarted(negotiatedHostSbsStrength, negotiatedDepthPad, negotiatedVolume);
                 if (xrSessionSettingsController != null) {
                     xrSessionSettingsController.setLiveVideoModeSupported(
                             negotiatedAtomicPresentationV2);

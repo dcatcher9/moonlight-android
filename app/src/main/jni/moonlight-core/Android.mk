@@ -12,7 +12,7 @@ LOCAL_SRC_FILES := moonlight-common-c/src/AudioStream.c \
                    moonlight-common-c/src/ByteBuffer.c \
                    moonlight-common-c/src/Connection.c \
                    moonlight-common-c/src/ConnectionTester.c \
-                   moonlight-common-c/src/ControlStream.c \
+                   focus_control.c \
                    moonlight-common-c/src/Ds5HapticsStream.c \
                    moonlight-common-c/src/Ds5HapticsIrStream.c \
                    moonlight-common-c/src/MicrophoneStream.c \

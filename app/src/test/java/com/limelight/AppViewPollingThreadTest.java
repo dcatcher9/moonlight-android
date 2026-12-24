@@ -7,8 +7,12 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.robolectric.Shadows.shadowOf;
 
+import android.app.Application;
+import android.content.ComponentName;
 import android.content.Intent;
 import android.os.Looper;
+
+import androidx.test.core.app.ApplicationProvider;
 
 import com.limelight.computers.ComputerManagerListener;
 import com.limelight.computers.ComputerManagerService;
@@ -38,6 +42,9 @@ public final class AppViewPollingThreadTest {
     }
 
     @Test public void pollerReportIsAppliedOnTheMainThread() throws Exception {
+        // This test supplies its own binder. Do not post a second connection with a null binder.
+        Application app = ApplicationProvider.getApplicationContext();
+        shadowOf(app).declareComponentUnbindable(new ComponentName(app, ComputerManagerService.class));
         Intent intent = new Intent()
                 .putExtra(AppView.NAME_EXTRA, "Test PC")
                 .putExtra(AppView.UUID_EXTRA, "pc-uuid");
