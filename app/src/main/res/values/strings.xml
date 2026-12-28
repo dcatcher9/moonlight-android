@@ -569,6 +569,23 @@
     <string name="xr_client_model">Model</string>
     <string name="xr_client_aspect_bucket">Aspect bucket</string>
     <string name="xr_client_gpu_status">GPU status</string>
+    <string name="xr_depth_title">3D depth</string>
+    <string name="xr_depth_front">In front of the screen</string>
+    <string name="xr_depth_behind">Behind the screen</string>
+    <string name="xr_depth_less">%1$s: less</string>
+    <string name="xr_depth_more">%1$s: more</string>
+    <string name="xr_depth_percent" translatable="false">%1$s %%</string>
+    <string name="xr_depth_default">Default</string>
+    <string name="xr_depth_screen">Screen</string>
+    <string name="xr_depth_viewer">You</string>
+    <string name="xr_depth_note_hint">Pull the person nearer. Push the mountains back.</string>
+    <string name="xr_depth_note_strong">Strong. Lower it if your eyes get tired.</string>
+    <string name="xr_depth_note_most">%1$d %% is the most. Strong: lower it if your eyes get tired.</string>
+    <string name="xr_depth_note_gives_way">Together at most %1$d %%, so the other end gives way.</string>
+    <string name="xr_depth_note_behind_eyes">Farther back than this would strain your eyes on a screen this large.</string>
+    <string name="xr_depth_note_behind_maximum">%1$s %% is the farthest back it goes.</string>
+    <string name="xr_depth_hint">Changes the picture right away. Saved for this mode with this app.</string>
+    <string name="xr_depth_unsupported">Sunshine 3D on this computer cannot take the 3D depth from the headset. Update it on the computer.</string>
     <string name="xr_stereo_strength_title">3D strength</string>
     <string name="xr_pad_readout">Depth %1$s     Position %2$s</string>
     <string name="xr_pad_nearer">Closer ↑</string>
@@ -580,10 +597,7 @@
     <string name="xr_pad_viewer">You</string>
     <string name="xr_stereo_strength_default">Default</string>
     <string name="xr_stereo_strength_reset">Reset 3D strength to default</string>
-    <string name="xr_stereo_strength_host_hint">Changes the picture right away. Saved for Host AI 3D with this app.</string>
     <string name="xr_stereo_strength_client_hint">Changes the picture right away. Saved for Client AI 3D with this app.</string>
-    <string name="xr_stereo_strength_game_hint">1.75 keeps the game\'s ReShade strength unchanged. The 2.00 default adds 14%. Text games use depth directly.</string>
-    <string name="xr_stereo_strength_host_unsupported">This host cannot change the 3D strength from the headset. Update Sunshine 3D on the computer.</string>
     <string name="dismiss">Dismiss</string>
     <string name="xr_pairing_connecting_title">Connecting to %1$s</string>
     <string name="xr_pairing_connecting_detail">Checking the PC and preparing a secure pairing request.</string>
@@ -640,7 +654,4 @@
     <string name="xr_cinema_environment_hint">Choose the system environment in headset settings.</string>
     <string name="xr_cinema_exit">Exit Cinema</string>
     <string name="xr_setting_pending_live">Active: %1$s &#x00B7; Updating</string>
-    <string name="xr_volume">Volume</string>
-    <string name="xr_volume_pad_readout">Pop %1$s     Closer %2$s</string>
-    <string name="xr_volume_hint">Pop sets depth separation. Closer moves the scene. Volume shapes surfaces.</string>
 </resources>

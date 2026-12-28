@@ -77,26 +77,24 @@ public class ShadowMoonBridge {
     private static int streamGammaCallCount;
     private static int lastStreamGammaMode;
     private static int lastStreamGammaRequestId;
-    private static boolean hostSbsStrengthSupported;
-    private static int hostSbsStrengthResult = 1;
-    /** Every strength request as {source, Float.floatToIntBits(strength)}, in call order. */
-    private static final List<int[]> hostSbsStrengthCalls = new ArrayList<>();
+    private static boolean hostSbsDepthSupported;
+    private static int hostSbsDepthResult = 1;
+    /** Every depth request as {source, front, behind}, in call order. */
+    private static final List<int[]> hostSbsDepthCalls = new ArrayList<>();
 
-    public static void setHostSbsStrengthSupported(boolean supported) {
-        hostSbsStrengthSupported = supported;
-    }
-    public static void setHostSbsStrengthResult(int result) { hostSbsStrengthResult = result; }
-    /** Strengths requested for {@code source}, in call order. */
-    public static List<Float> getHostSbsStrengthCalls(int source) {
-        List<Float> strengths = new ArrayList<>();
-        for (int[] call : hostSbsStrengthCalls) {
+    public static void setHostSbsDepthSupported(boolean supported) { hostSbsDepthSupported = supported; }
+    public static void setHostSbsDepthResult(int result) { hostSbsDepthResult = result; }
+    /** Depths requested for {@code source} as "front/behind", in call order. */
+    public static List<String> getHostSbsDepthCalls(int source) {
+        List<String> depths = new ArrayList<>();
+        for (int[] call : hostSbsDepthCalls) {
             if (call[0] == source) {
-                strengths.add(Float.intBitsToFloat(call[1]));
+                depths.add(call[1] + "/" + call[2]);
             }
         }
-        return strengths;
+        return depths;
     }
-    public static int getHostSbsStrengthCallCount() { return hostSbsStrengthCalls.size(); }
+    public static int getHostSbsDepthCallCount() { return hostSbsDepthCalls.size(); }
 
     public static void setStreamGammaResult(int result) { streamGammaResult = result; streamGammaSupported = true; }
     public static int getStreamGammaCallCount() { return streamGammaCallCount; }
@@ -190,38 +188,12 @@ public class ShadowMoonBridge {
     }
 
     @Implementation
-    public static boolean isHostSbsStrengthSupported() { return hostSbsStrengthSupported; }
+    public static boolean isHostSbsDepthSupported() { return hostSbsDepthSupported; }
 
     @Implementation
-    public static boolean isHostSbsDepthPadSupported() { return false; }
-
-    @Implementation
-    public static int sendHostSbsDepthPad(int source, float strength, int zero) {
-        hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength), zero});
-        return hostSbsStrengthResult;
-    }
-
-    @Implementation
-    public static boolean isHostSbsVolumeSupported() { return false; }
-
-    @Implementation
-    public static int sendHostSbsVolume(int source, float strength, int zero, int volume) {
-        hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength), zero, volume});
-        return hostSbsStrengthResult;
-    }
-
-    public static int lastVolume() {
-        return hostSbsStrengthCalls.get(hostSbsStrengthCalls.size() - 1)[3];
-    }
-
-    public static int lastZeroStep() {
-        return hostSbsStrengthCalls.get(hostSbsStrengthCalls.size() - 1)[2];
-    }
-
-    @Implementation
-    public static int sendHostSbsStrength(int source, float strength) {
-        hostSbsStrengthCalls.add(new int[] {source, Float.floatToIntBits(strength)});
-        return hostSbsStrengthResult;
+    public static int sendHostSbsDepth(int source, int front, int behind) {
+        hostSbsDepthCalls.add(new int[] {source, front, behind});
+        return hostSbsDepthResult;
     }
 
     @Implementation
@@ -250,9 +222,9 @@ public class ShadowMoonBridge {
         streamGammaCallCount = 0;
         lastStreamGammaMode = 0;
         lastStreamGammaRequestId = 0;
-        hostSbsStrengthSupported = false;
-        hostSbsStrengthResult = 1;
-        hostSbsStrengthCalls.clear();
+        hostSbsDepthSupported = false;
+        hostSbsDepthResult = 1;
+        hostSbsDepthCalls.clear();
     }
 
     // stubbed methods used by code but not relevant to unit tests

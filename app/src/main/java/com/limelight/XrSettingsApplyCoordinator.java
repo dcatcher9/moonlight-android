@@ -6,10 +6,10 @@ import com.limelight.nvstream.jni.MoonBridge;
 import com.limelight.preferences.XrSessionSettingsController;
 import com.limelight.ui.PresentationMode;
 import com.limelight.ui.XrStreamPresenter;
-import com.limelight.ui.xrcontrols.HostSbsStrengthSender;
 import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
-import com.limelight.ui.xrcontrols.StereoStrength;
+import com.limelight.ui.xrcontrols.StereoDepth;
+import com.limelight.ui.xrcontrols.StereoDepthSender;
 import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 
@@ -23,8 +23,8 @@ import java.util.EnumSet;
  *
  * <p>The 3D strength of a mode takes none of those paths. A change goes straight to the
  * headset's renderer (Client AI 3D) or to the host through that mode's
- * {@link HostSbsStrengthSender} (Host AI 3D and Game 3D), and is saved a moment after the
- * slider rests.</p>
+ * {@link StereoDepthSender} (Host AI 3D and Game 3D), and is saved a moment after the
+ * control rests.</p>
  *
  * <p>Main-thread only, including every {@link #controlActionListener()} callback. The handler
  * is {@link Game}'s reconnect handler, so the debounce and gamma-timeout callbacks posted here
@@ -68,7 +68,7 @@ final class XrSettingsApplyCoordinator {
         void applyClientStereoStrength(float strength, float zero);
     }
 
-    /** How long the slider rests before its value is written to the session record. */
+    /** How long the control rests before its value is written to the session record. */
     static final long STEREO_STRENGTH_SAVE_DELAY_MS = 400L;
 
     private final Host host;
@@ -79,11 +79,13 @@ final class XrSettingsApplyCoordinator {
     boolean forcedReconnect;
     private final Runnable autoApplyRunnable = this::process;
     private Runnable gammaTimeoutRunnable;
-    /** One sender for each mode whose strength the host applies; the host keeps them apart. */
-    private final EnumMap<PresentationMode, HostSbsStrengthSender> hostSbsStrength =
+    /** One sender for each mode whose depth the host applies; the host keeps them apart. */
+    private final EnumMap<PresentationMode, StereoDepthSender> hostSbsDepth =
             new EnumMap<>(PresentationMode.class);
-    private StereoStrengthModel.HostSupport hostSbsStrengthSupport =
+    private StereoStrengthModel.HostSupport hostSbsDepthSupport =
             StereoStrengthModel.HostSupport.UNKNOWN;
+    /** How wide the picture stands in front of the viewer; it limits what a depth gives. */
+    private int screenWidthCentimetres = StereoDepth.REFERENCE_WIDTH_CENTIMETRES;
     /** Modes whose strength changed since it was last written to the session record. */
     private final EnumSet<PresentationMode> stereoStrengthSaveQueued =
             EnumSet.noneOf(PresentationMode.class);
@@ -205,53 +207,49 @@ final class XrSettingsApplyCoordinator {
         }
 
         @Override
-        public boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
+        public boolean onStereoDepthSelected(PresentationMode mode, StereoDepth depth) {
             XrSessionSettingsController controller = host.settingsController();
-            return controller != null && StereoStrength.appliesTo(mode)
-                    && onStereoPadSelected(mode, strength, controller.getZeroAdjustment(mode));
-        }
-
-        @Override
-        public boolean onStereoPadSelected(PresentationMode mode, float strength, float zero) {
-            XrSessionSettingsController controller = host.settingsController();
-            return controller != null && onStereoControlsSelected(mode, strength, zero, controller.getVolume(mode));
-        }
-
-        @Override
-        public boolean onStereoControlsSelected(PresentationMode mode, float strength, float zero, int volume) {
-            XrSessionSettingsController controller = host.settingsController();
-            if (controller == null || !StereoStrength.appliesTo(mode)
-                    || volume != StereoStrength.volume(volume)
-                    || (volume != controller.getVolume(mode) && (!StereoStrength.isHostApplied(mode)
-                        || hostSbsStrengthSupport != StereoStrengthModel.HostSupport.VOLUME))
-                    || !Float.isFinite(strength) || !Float.isFinite(zero)) {
+            if (controller == null || !StereoDepth.appliesTo(mode)) {
                 return false;
             }
-            if (!controller.setStereoControls(mode, strength, zero, volume)) {
+            if (controller.setStereoDepth(mode, depth)) {
+                hostSbsDepth.get(mode).onDepthChanged(depthOnScreen(controller, mode));
+                queueStereoStrengthSave(mode);
+            }
+            return true;
+        }
+
+        @Override
+        public void onScreenWidthChanged(int centimetres) {
+            screenWidthCentimetres = centimetres;
+            XrSessionSettingsController controller = host.settingsController();
+            if (controller != null) {
+                hostSbsDepth.forEach((mode, sender) ->
+                        sender.onDepthChanged(depthOnScreen(controller, mode)));
+            }
+        }
+
+        @Override
+        public boolean onClientStereoStrengthSelected(float strength, float zero) {
+            XrSessionSettingsController controller = host.settingsController();
+            if (controller == null || !Float.isFinite(strength) || !Float.isFinite(zero)) {
+                return false;
+            }
+            if (!controller.setStereoStrength(strength, zero)) {
                 return true;
             }
-            float selected = controller.getStereoStrength(mode);
-            HostSbsStrengthSender sender = hostSbsStrength.get(mode);
-            if (sender != null) {
-                StreamQualityTuple live = controller.getLiveStreamQuality();
-                sender.onStrengthChanged(selected, controller.getZeroAdjustment(mode),
-                        live != null && is90Hz(live.frameRate) && (mode == PresentationMode.HOST_SBS_AI
-                                || hostSbsStrengthSupport == StereoStrengthModel.HostSupport.VOLUME), volume);
-            } else {
-                host.applyClientStereoStrength(selected, controller.getZeroAdjustment(mode));
-            }
-            stereoStrengthSaveQueued.add(mode);
-            handler.removeCallbacks(stereoStrengthSaveRunnable);
-            handler.postDelayed(stereoStrengthSaveRunnable, STEREO_STRENGTH_SAVE_DELAY_MS);
+            host.applyClientStereoStrength(controller.getStereoStrength(),
+                    controller.getZeroAdjustment());
+            queueStereoStrengthSave(PresentationMode.CLIENT_SBS_AI);
             return true;
         }
 
         @Override
         public void onPresentationModeCommitted(PresentationMode selected) {
-            HostSbsStrengthSender strengthSender = hostSbsStrength.get(selected);
-            if (strengthSender != null) {
-                // Not a settings transaction: the host keeps the strength apart from the mode.
-                strengthSender.onModeEntered();
+            StereoDepthSender depthSender = hostSbsDepth.get(selected);
+            if (depthSender != null) {
+                // Not a settings transaction: the host keeps the depth apart from the mode.
+                depthSender.onModeEntered();
             }
             if (transactionPending()) return;
             forcedReconnect = false;
@@ -285,7 +283,7 @@ final class XrSettingsApplyCoordinator {
     XrSettingsApplyCoordinator(Host host, Handler handler) {
         this.host = host;
         this.handler = handler;
-        HostSbsStrengthSender.Scheduler scheduler = new HostSbsStrengthSender.Scheduler() {
+        StereoDepthSender.Scheduler scheduler = new StereoDepthSender.Scheduler() {
             @Override
             public long uptimeMillis() {
                 return android.os.SystemClock.uptimeMillis();
@@ -301,20 +299,16 @@ final class XrSettingsApplyCoordinator {
                 handler.removeCallbacks(action);
             }
         };
-        addHostSbsStrengthSender(PresentationMode.HOST_SBS_AI,
-                MoonBridge.HOST_SBS_STRENGTH_SOURCE_HOST_AI, scheduler);
-        addHostSbsStrengthSender(PresentationMode.GAME_3D,
-                MoonBridge.HOST_SBS_STRENGTH_SOURCE_GAME, scheduler);
+        addHostSbsDepthSender(PresentationMode.HOST_SBS_AI,
+                MoonBridge.HOST_SBS_DEPTH_SOURCE_HOST_AI, scheduler);
+        addHostSbsDepthSender(PresentationMode.GAME_3D,
+                MoonBridge.HOST_SBS_DEPTH_SOURCE_GAME, scheduler);
     }
 
-    private void addHostSbsStrengthSender(PresentationMode mode, int source,
-                                          HostSbsStrengthSender.Scheduler scheduler) {
-        hostSbsStrength.put(mode, new HostSbsStrengthSender(
-                (strength, zero, volume) -> hostSbsStrengthSupport == StereoStrengthModel.HostSupport.VOLUME
-                        ? MoonBridge.sendHostSbsVolume(source, strength, zero, volume) > 0
-                        : hostSbsStrengthSupport == StereoStrengthModel.HostSupport.DEPTH_PAD
-                        ? MoonBridge.sendHostSbsDepthPad(source, strength, zero) > 0
-                        : MoonBridge.sendHostSbsStrength(source, strength) > 0, scheduler));
+    private void addHostSbsDepthSender(PresentationMode mode, int source,
+                                       StereoDepthSender.Scheduler scheduler) {
+        hostSbsDepth.put(mode, new StereoDepthSender((front, behind) ->
+                MoonBridge.sendHostSbsDepth(source, front, behind) > 0, scheduler));
     }
 
     /** The presenter's control listener; every callback runs on the main thread. */
@@ -328,48 +322,36 @@ final class XrSettingsApplyCoordinator {
     }
 
     /**
-     * The control stream is up. A host that takes the strength message receives the saved Host
+     * The control stream is up. A host that takes the depth message receives the saved Host
      * AI 3D and Game 3D values now, so whichever of those modes starts or is entered on this
      * connection already has its value.
      */
     void onConnectionStarted(boolean supported) {
-        onConnectionStarted(supported, false);
-    }
-
-    void onConnectionStarted(boolean supported, boolean pad) {
-        onConnectionStarted(supported, pad, false);
-    }
-
-    void onConnectionStarted(boolean supported, boolean pad, boolean volume) {
         XrSessionSettingsController controller = host.settingsController();
-        hostSbsStrengthSupport = supported && pad && volume ? StereoStrengthModel.HostSupport.VOLUME
-                : supported && pad ? StereoStrengthModel.HostSupport.DEPTH_PAD
-                : supported ? StereoStrengthModel.HostSupport.SUPPORTED
+        hostSbsDepthSupport = supported ? StereoStrengthModel.HostSupport.SUPPORTED
                 : StereoStrengthModel.HostSupport.UNSUPPORTED;
-        for (java.util.Map.Entry<PresentationMode, HostSbsStrengthSender> entry
-                : hostSbsStrength.entrySet()) {
-            entry.getValue().onConnectionStarted(supported && controller != null,
-                    controller != null ? controller.getStereoStrength(entry.getKey())
-                            : StereoStrength.DEFAULT,
-                    controller != null ? controller.getZeroAdjustment(entry.getKey()) : 0f, pad,
-                    controller != null ? controller.getVolume(entry.getKey()) : 100);
-        }
+        hostSbsDepth.forEach((mode, sender) -> sender.onConnectionStarted(
+                supported && controller != null, depthOnScreen(controller, mode)));
     }
 
     /**
-     * Whether the connected host takes the Host AI 3D and Game 3D strengths; unknown between
+     * Whether the connected host takes the Host AI 3D and Game 3D depths; unknown between
      * connections, so a reconnect does not report a capable host as lacking it.
      */
-    StereoStrengthModel.HostSupport hostSbsStrengthSupport() {
-        return hostSbsStrengthSupport;
+    StereoStrengthModel.HostSupport hostSbsDepthSupport() {
+        return hostSbsDepthSupport;
     }
 
-    private static boolean is90Hz(String rate) {
-        try {
-            return Float.parseFloat(rate) == 90f;
-        } catch (NumberFormatException ignored) {
-            return false;
-        }
+    /** What the viewer's screen allows of the depth saved for {@code mode}. */
+    private StereoDepth depthOnScreen(XrSessionSettingsController controller, PresentationMode mode) {
+        return StereoDepth.onScreen(controller != null ? controller.getStereoDepth(mode) : null,
+                screenWidthCentimetres);
+    }
+
+    private void queueStereoStrengthSave(PresentationMode mode) {
+        stereoStrengthSaveQueued.add(mode);
+        handler.removeCallbacks(stereoStrengthSaveRunnable);
+        handler.postDelayed(stereoStrengthSaveRunnable, STEREO_STRENGTH_SAVE_DELAY_MS);
     }
 
     private void saveQueuedStereoStrengths() {
@@ -388,8 +370,8 @@ final class XrSettingsApplyCoordinator {
     void onConnectionStopping() {
         // The handler's callbacks may be cleared with the connection, so save the strength now.
         saveQueuedStereoStrengths();
-        hostSbsStrengthSupport = StereoStrengthModel.HostSupport.UNKNOWN;
-        for (HostSbsStrengthSender sender : hostSbsStrength.values()) {
+        hostSbsDepthSupport = StereoStrengthModel.HostSupport.UNKNOWN;
+        for (StereoDepthSender sender : hostSbsDepth.values()) {
             sender.onConnectionStopped();
         }
         handler.removeCallbacks(autoApplyRunnable);

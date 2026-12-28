@@ -54,43 +54,20 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendStreamGamma(JNIEnv *env, jclass c
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsStrengthSupported(JNIEnv *env, jclass clazz) {
-    return LiIsHostSbsStrengthSupported() ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsDepthPadSupported(JNIEnv *env, jclass clazz) {
-    return LiIsHostSbsDepthPadSupported() ? JNI_TRUE : JNI_FALSE;
-}
-
-JNIEXPORT jboolean JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsVolumeSupported(JNIEnv *env, jclass clazz) {
-    return LiIsHostSbsVolumeSupported() ? JNI_TRUE : JNI_FALSE;
+Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsDepthSupported(JNIEnv *env, jclass clazz) {
+    return LiIsHostSbsDepthSupported() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jint JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsVolume(JNIEnv *env, jclass clazz,
-        jint source, jfloat strength, jint adjustment, jint volume) {
-    if (source < 0 || source > HOST_SBS_STRENGTH_SOURCE_GAME) return -1;
-    return LiSendHostSbsVolume((uint8_t)source, strength, adjustment, volume);
-}
-
-JNIEXPORT jint JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsDepthPad(JNIEnv *env, jclass clazz,
-        jint source, jfloat strength, jint adjustment) {
-    if (source < 0 || source > HOST_SBS_STRENGTH_SOURCE_GAME) return -1;
-    return LiSendHostSbsDepthPad((uint8_t)source, strength, adjustment);
-}
-
-JNIEXPORT jint JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsStrength(JNIEnv *env, jclass clazz,
-        jint source, jfloat strength) {
-    // Checked here because the cast below would fold an out-of-range source onto a valid one.
-    // The native sender refuses a non-finite or out-of-range strength and an unsupported host.
-    if (source < 0 || source > HOST_SBS_STRENGTH_SOURCE_GAME) {
+Java_com_limelight_nvstream_jni_MoonBridge_sendHostSbsDepth(JNIEnv *env, jclass clazz,
+        jint source, jint front, jint behind) {
+    // Checked here because the casts below would fold a value out of range onto a valid one.
+    // The native sender refuses every other pair and an unsupported host.
+    if (source < 0 || source > HOST_SBS_DEPTH_SOURCE_GAME || front < 0 ||
+            front > HOST_SBS_DEPTH_TOTAL_MAX || behind < 0 || behind > HOST_SBS_DEPTH_BEHIND_MAX) {
         return -1;
     }
-    return LiSendHostSbsStrength((uint8_t)source, (float)strength);
+    return LiSendHostSbsDepth((uint8_t)source, (uint16_t)front, (uint16_t)behind);
 }
 
 JNIEXPORT jint JNICALL

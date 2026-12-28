@@ -47,6 +47,20 @@
     <color name="xr_danger">#FFFFB4AB</color>
     <color name="xr_danger_container">#FF6D3A3E</color>
 
+    <!-- The scene in the drawing that sets the 3D depth. The host's web page has the same. -->
+    <color name="xr_depth_strong">#FFB98518</color>
+    <color name="xr_depth_edge">#AA0B1219</color>
+    <color name="xr_depth_sky">#FF2F5A6E</color>
+    <color name="xr_depth_sky_low">#FF6F9FAE</color>
+    <color name="xr_depth_hill">#FF264A5A</color>
+    <color name="xr_depth_hill_far">#FF37667A</color>
+    <color name="xr_depth_sun">#FFF0D9A0</color>
+    <color name="xr_depth_tree">#FF4BB79D</color>
+    <color name="xr_depth_trunk">#FF3F6058</color>
+    <color name="xr_depth_person">#FFFFC56E</color>
+    <color name="xr_depth_person_held">#FFFFE0AD</color>
+    <color name="xr_depth_person_edge">#FF3A2B10</color>
+
     <!-- Role aliases. Not new colours: they let a widget read as its job rather than as a hue. -->
     <color name="xr_on_accent">@color/xr_surface_sunken</color>
     <color name="xr_segment_filled">@color/xr_accent</color>

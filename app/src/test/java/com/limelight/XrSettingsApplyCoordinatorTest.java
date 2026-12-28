@@ -15,6 +15,8 @@ import android.os.Looper;
 
 import com.limelight.preferences.XrSessionSettingsController;
 import com.limelight.ui.XrStreamPresenter;
+import com.limelight.ui.xrcontrols.StereoDepth;
+import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamGammaState;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 
@@ -75,36 +77,45 @@ public final class XrSettingsApplyCoordinatorTest {
             com.limelight.ui.PresentationMode.GAME_3D;
     private static final com.limelight.ui.PresentationMode CLIENT_AI =
             com.limelight.ui.PresentationMode.CLIENT_SBS_AI;
+
     private static final int SOURCE_HOST_AI =
-            com.limelight.nvstream.jni.MoonBridge.HOST_SBS_STRENGTH_SOURCE_HOST_AI;
+            com.limelight.nvstream.jni.MoonBridge.HOST_SBS_DEPTH_SOURCE_HOST_AI;
     private static final int SOURCE_GAME =
-            com.limelight.nvstream.jni.MoonBridge.HOST_SBS_STRENGTH_SOURCE_GAME;
+            com.limelight.nvstream.jni.MoonBridge.HOST_SBS_DEPTH_SOURCE_GAME;
+
+    private static StereoDepth depth(int front, int behind) {
+        return new StereoDepth(front, behind);
+    }
 
     /** A mocked controller that keeps strengths the way the real one does. */
-    private void stubStereoStrengths(float hostAi, float game, float clientAi) {
-        java.util.EnumMap<com.limelight.ui.PresentationMode, Float> strengths =
+    private void stubStereoStrengths(StereoDepth hostAi, StereoDepth game, float clientAi) {
+        java.util.EnumMap<com.limelight.ui.PresentationMode, StereoDepth> depths =
                 new java.util.EnumMap<>(com.limelight.ui.PresentationMode.class);
-        strengths.put(HOST_AI, hostAi);
-        strengths.put(GAME, game);
-        strengths.put(CLIENT_AI, clientAi);
-        when(host.controller.getStereoStrength(any())).thenAnswer(
-                call -> strengths.get(call.<com.limelight.ui.PresentationMode>getArgument(0)));
-        when(host.controller.getVolume(any())).thenReturn(100);
-        when(host.controller.setStereoControls(any(), org.mockito.ArgumentMatchers.anyFloat(),
-                org.mockito.ArgumentMatchers.anyFloat(), org.mockito.ArgumentMatchers.anyInt()))
-                .thenAnswer(call -> {
-                    Float next = call.getArgument(1);
-                    return !next.equals(strengths.put(call.getArgument(0), next));
+        depths.put(HOST_AI, hostAi);
+        depths.put(GAME, game);
+        when(host.controller.getStereoDepth(any())).thenAnswer(
+                call -> depths.get(call.<com.limelight.ui.PresentationMode>getArgument(0)));
+        when(host.controller.setStereoDepth(any(), any())).thenAnswer(call -> {
+            StereoDepth next = call.getArgument(1);
+            return !java.util.Objects.equals(next, depths.put(call.getArgument(0), next));
+        });
+        float[] strength = {clientAi};
+        when(host.controller.getStereoStrength()).thenAnswer(call -> strength[0]);
+        when(host.controller.setStereoStrength(org.mockito.ArgumentMatchers.anyFloat(),
+                org.mockito.ArgumentMatchers.anyFloat())).thenAnswer(call -> {
+                    float previous = strength[0];
+                    strength[0] = call.getArgument(0);
+                    return strength[0] != previous;
                 });
         when(host.controller.commitStereoStrength(any())).thenReturn(true);
     }
 
-    private static java.util.List<Float> sentTo(int source) {
-        return com.limelight.shadows.ShadowMoonBridge.getHostSbsStrengthCalls(source);
+    private static java.util.List<String> sentTo(int source) {
+        return com.limelight.shadows.ShadowMoonBridge.getHostSbsDepthCalls(source);
     }
 
     private static int sentCount() {
-        return com.limelight.shadows.ShadowMoonBridge.getHostSbsStrengthCallCount();
+        return com.limelight.shadows.ShadowMoonBridge.getHostSbsDepthCallCount();
     }
 
     private void advance(long millis) {
@@ -112,86 +123,79 @@ public final class XrSettingsApplyCoordinatorTest {
     }
 
     @Test public void connectionStartSendsBothSavedHostValuesEachUnderItsOwnSource() {
-        stubStereoStrengths(2.0f, 1.6f, 2.5f);
+        stubStereoStrengths(depth(63, 17), null, 2.5f);
 
         coordinator.onConnectionStarted(true);
 
-        assertEquals(java.util.Collections.singletonList(2.0f), sentTo(SOURCE_HOST_AI));
-        assertEquals(java.util.Collections.singletonList(1.6f), sentTo(SOURCE_GAME));
+        assertEquals(java.util.Collections.singletonList("63/17"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Collections.singletonList("50/0"), sentTo(SOURCE_GAME));
         assertEquals(2, sentCount());
-        assertEquals(com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.SUPPORTED,
-                coordinator.hostSbsStrengthSupport());
+        assertEquals(StereoStrengthModel.HostSupport.SUPPORTED, coordinator.hostSbsDepthSupport());
         // The Client AI 3D value never goes to the host.
         assertTrue(host.clientStrengths.isEmpty());
     }
 
-    @Test public void volumeNegotiationSendsEachSavedTriplet() {
-        stubStereoStrengths(2f, 1.6f, 2.5f);
-        when(host.controller.getVolume(GAME)).thenReturn(175);
-        coordinator.onConnectionStarted(true, true, true);
-        assertEquals(2, sentCount());
-        assertEquals(175, com.limelight.shadows.ShadowMoonBridge.lastVolume());
-        assertTrue(coordinator.controlActionListener().onStereoControlsSelected(HOST_AI, 3.2f, 0f, 195));
-        advance(33);
-        assertEquals(195, com.limelight.shadows.ShadowMoonBridge.lastVolume());
-        assertFalse(coordinator.controlActionListener().onStereoControlsSelected(HOST_AI, 2f, 0f, 351));
+    @Test public void aWiderScreenSendsWhatItAllowsAndLeavesTheSavedValue() {
+        stubStereoStrengths(depth(40, 17), null, 2.5f);
+        coordinator.controlActionListener().onScreenWidthChanged(356);
+        coordinator.onConnectionStarted(true);
+        advance(1_000L);
+
+        coordinator.controlActionListener().onScreenWidthChanged(712);
+
+        assertEquals(java.util.Arrays.asList("40/17", "40/8"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Arrays.asList("50/0", "25/0"), sentTo(SOURCE_GAME));
+        advance(1_000L);
+        coordinator.controlActionListener().onScreenWidthChanged(356);
+        assertEquals(java.util.Arrays.asList("40/17", "40/8", "40/17"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Arrays.asList("50/0", "25/0", "50/0"), sentTo(SOURCE_GAME));
+        advance(5_000L);
+        verify(host.controller, never()).commitStereoStrength(any());
     }
 
-    @Test public void padNegotiationSendsPositionAndStrengthTogether() {
-        stubStereoStrengths(2.0f, 1.6f, 2.5f);
-        when(host.controller.getZeroAdjustment(GAME)).thenReturn(-.12f);
-        coordinator.onConnectionStarted(true, true);
-        assertEquals(com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.DEPTH_PAD,
-                coordinator.hostSbsStrengthSupport());
-        assertEquals(2, sentCount());
-        when(host.controller.getZeroAdjustment(HOST_AI)).thenReturn(.17f);
-        assertTrue(coordinator.controlActionListener().onStereoPadSelected(HOST_AI, 3.2f, .17f));
-        advance(33);
-        assertEquals(java.util.Arrays.asList(2.0f, 3.2f), sentTo(SOURCE_HOST_AI));
-        assertEquals(17, com.limelight.shadows.ShadowMoonBridge.lastZeroStep());
-    }
-
-    @Test public void anUnsupportedHostNeverReceivesAStrength() {
-        stubStereoStrengths(2.0f, 1.6f, 2.5f);
+    @Test public void anUnsupportedHostNeverReceivesADepth() {
+        stubStereoStrengths(null, null, 2.5f);
 
         coordinator.onConnectionStarted(false);
-        assertTrue(coordinator.controlActionListener().onStereoStrengthSelected(HOST_AI, 2.2f));
-        assertTrue(coordinator.controlActionListener().onStereoStrengthSelected(GAME, 2.2f));
+        assertTrue(coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(42, 0)));
+        assertTrue(coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(42, 0)));
+        coordinator.controlActionListener().onScreenWidthChanged(712);
         coordinator.controlActionListener().onPresentationModeCommitted(HOST_AI);
         coordinator.controlActionListener().onPresentationModeCommitted(GAME);
         advance(5_000L);
 
         assertEquals(0, sentCount());
-        assertEquals(com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.UNSUPPORTED,
-                coordinator.hostSbsStrengthSupport());
+        assertEquals(StereoStrengthModel.HostSupport.UNSUPPORTED, coordinator.hostSbsDepthSupport());
         // The values are still kept and saved, for a host that supports them later.
         verify(host.controller).commitStereoStrength(HOST_AI);
         verify(host.controller).commitStereoStrength(GAME);
     }
 
-    @Test public void movingOneSliderSendsOnlyItsSourceAndCoalescesTheDrag() {
-        stubStereoStrengths(1.75f, 1.75f, 1.75f);
+    @Test public void movingOneControlSendsOnlyItsSourceAndCoalescesTheDrag() {
+        stubStereoStrengths(null, null, 1.75f);
         coordinator.onConnectionStarted(true);
         advance(1_000L);
 
-        for (int hundredths = 180; hundredths <= 220; hundredths += 5) {
-            assertTrue(coordinator.controlActionListener()
-                    .onStereoStrengthSelected(GAME, hundredths / 100.0f));
+        for (int front = 51; front <= 60; front++) {
+            assertTrue(coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(front, 0)));
         }
         // The first step went out at once; the rest wait for one message.
-        assertEquals(java.util.Arrays.asList(1.75f, 1.80f), sentTo(SOURCE_GAME));
+        assertEquals(java.util.Arrays.asList("50/0", "51/0"), sentTo(SOURCE_GAME));
 
-        advance(com.limelight.ui.xrcontrols.HostSbsStrengthSender.MIN_SEND_INTERVAL_MS);
+        advance(com.limelight.ui.xrcontrols.StereoDepthSender.MIN_SEND_INTERVAL_MS);
 
-        assertEquals(java.util.Arrays.asList(1.75f, 1.80f, 2.20f), sentTo(SOURCE_GAME));
-        assertEquals(java.util.Collections.singletonList(1.75f), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Arrays.asList("50/0", "51/0", "60/0"), sentTo(SOURCE_GAME));
+        assertEquals(java.util.Collections.singletonList("50/0"), sentTo(SOURCE_HOST_AI));
         advance(5_000L);
         assertEquals(4, sentCount());
+        // Back to the default, which is no number of its own.
+        assertTrue(coordinator.controlActionListener().onStereoDepthSelected(GAME, null));
+        assertEquals("50/0", sentTo(SOURCE_GAME).get(3));
     }
 
     @Test public void enteringAModeResendsOnlyAValueTheHostDoesNotHold() {
-        stubStereoStrengths(2.0f, 1.6f, 1.75f);
-        com.limelight.shadows.ShadowMoonBridge.setHostSbsStrengthResult(0);
+        stubStereoStrengths(depth(40, 0), depth(30, 0), 1.75f);
+        com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(0);
         coordinator.onConnectionStarted(true);
         assertEquals(2, sentCount());
 
@@ -199,12 +203,12 @@ public final class XrSettingsApplyCoordinatorTest {
         advance(1_000L);
         assertEquals(2, sentCount());
         // Entering Host AI 3D repairs its value and no other.
-        com.limelight.shadows.ShadowMoonBridge.setHostSbsStrengthResult(1);
+        com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(1);
         coordinator.controlActionListener().onPresentationModeCommitted(HOST_AI);
-        assertEquals(java.util.Arrays.asList(2.0f, 2.0f), sentTo(SOURCE_HOST_AI));
-        assertEquals(java.util.Collections.singletonList(1.6f), sentTo(SOURCE_GAME));
+        assertEquals(java.util.Arrays.asList("40/0", "40/0"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Collections.singletonList("30/0"), sentTo(SOURCE_GAME));
 
-        // Held now: entering again, or entering a mode without a host strength, sends nothing.
+        // Held now: entering again, or entering a mode without a host depth, sends nothing.
         coordinator.controlActionListener().onPresentationModeCommitted(HOST_AI);
         coordinator.controlActionListener().onPresentationModeCommitted(CLIENT_AI);
         coordinator.controlActionListener().onPresentationModeCommitted(
@@ -212,57 +216,60 @@ public final class XrSettingsApplyCoordinatorTest {
         assertEquals(3, sentCount());
 
         coordinator.controlActionListener().onPresentationModeCommitted(GAME);
-        assertEquals(java.util.Arrays.asList(1.6f, 1.6f), sentTo(SOURCE_GAME));
+        assertEquals(java.util.Arrays.asList("30/0", "30/0"), sentTo(SOURCE_GAME));
         assertEquals(4, sentCount());
     }
 
-    @Test public void modeEntrySendsTheStrengthEvenWhileASettingsTransactionIsPending() {
-        stubStereoStrengths(2.0f, 1.6f, 1.75f);
-        com.limelight.shadows.ShadowMoonBridge.setHostSbsStrengthResult(0);
+    @Test public void modeEntrySendsTheDepthEvenWhileASettingsTransactionIsPending() {
+        stubStereoStrengths(null, null, 1.75f);
+        com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(0);
         coordinator.onConnectionStarted(true);
         advance(1_000L);
-        com.limelight.shadows.ShadowMoonBridge.setHostSbsStrengthResult(1);
+        com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(1);
         coordinator.liveQualityPending = true;
 
         coordinator.controlActionListener().onPresentationModeCommitted(HOST_AI);
 
-        assertEquals(java.util.Arrays.asList(2.0f, 2.0f), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Arrays.asList("50/0", "50/0"), sentTo(SOURCE_HOST_AI));
         verify(host.controller, never()).selectPresentationMode(any());
     }
 
     @Test public void clientStrengthGoesToTheRendererAtOnceAndNeverToTheHost() {
-        stubStereoStrengths(1.75f, 1.75f, 1.75f);
+        stubStereoStrengths(null, null, 1.75f);
         coordinator.onConnectionStarted(true);
         int afterStart = sentCount();
 
-        assertTrue(coordinator.controlActionListener().onStereoStrengthSelected(CLIENT_AI, 2.0f));
-        assertTrue(coordinator.controlActionListener().onStereoStrengthSelected(CLIENT_AI, 2.05f));
+        assertTrue(coordinator.controlActionListener().onClientStereoStrengthSelected(2.0f, 0f));
+        assertTrue(coordinator.controlActionListener().onClientStereoStrengthSelected(2.05f, 0f));
 
         assertEquals(java.util.Arrays.asList(2.0f, 2.05f), host.clientStrengths);
         assertEquals(afterStart, sentCount());
+        advance(5_000L);
+        verify(host.controller).commitStereoStrength(CLIENT_AI);
     }
 
     @Test public void clientStrengthWorksWithoutAnyConnectionCapability() {
-        stubStereoStrengths(1.75f, 1.75f, 1.75f);
+        stubStereoStrengths(null, null, 1.75f);
 
-        assertTrue(coordinator.controlActionListener().onStereoStrengthSelected(CLIENT_AI, 2.3f));
+        assertTrue(coordinator.controlActionListener().onClientStereoStrengthSelected(2.3f, 0f));
 
         assertEquals(java.util.Collections.singletonList(2.3f), host.clientStrengths);
         assertEquals(0, sentCount());
     }
 
     @Test public void anUnchangedOrInvalidSelectionDoesNothing() {
-        stubStereoStrengths(1.75f, 1.75f, 1.75f);
+        stubStereoStrengths(depth(40, 0), null, 1.75f);
         coordinator.onConnectionStarted(true);
         int afterStart = sentCount();
 
-        assertTrue(coordinator.controlActionListener().onStereoStrengthSelected(HOST_AI, 1.75f));
-        assertFalse(coordinator.controlActionListener().onStereoStrengthSelected(
-                HOST_AI, Float.NaN));
-        assertFalse(coordinator.controlActionListener().onStereoStrengthSelected(
-                com.limelight.ui.PresentationMode.MOVIE_3D, 2.0f));
-        assertFalse(coordinator.controlActionListener().onStereoStrengthSelected(
-                com.limelight.ui.PresentationMode.NORMAL, 2.0f));
+        assertTrue(coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(40, 0)));
+        assertTrue(coordinator.controlActionListener().onStereoDepthSelected(GAME, null));
+        assertFalse(coordinator.controlActionListener().onStereoDepthSelected(CLIENT_AI, depth(40, 0)));
+        assertFalse(coordinator.controlActionListener().onStereoDepthSelected(
+                com.limelight.ui.PresentationMode.MOVIE_3D, depth(40, 0)));
+        assertTrue(coordinator.controlActionListener().onClientStereoStrengthSelected(1.75f, 0f));
+        assertFalse(coordinator.controlActionListener().onClientStereoStrengthSelected(Float.NaN, 0f));
+        assertFalse(coordinator.controlActionListener().onClientStereoStrengthSelected(2f, Float.NaN));
         advance(5_000L);
 
         assertEquals(afterStart, sentCount());
@@ -270,13 +277,13 @@ public final class XrSettingsApplyCoordinatorTest {
         verify(host.controller, never()).commitStereoStrength(any());
     }
 
-    @Test public void strengthIsSavedOnceAfterTheSliderRestsAndNeverStagesAReconnect() {
-        stubStereoStrengths(1.75f, 1.75f, 1.75f);
+    @Test public void strengthIsSavedOnceAfterTheControlRestsAndNeverStagesAReconnect() {
+        stubStereoStrengths(null, null, 1.75f);
         coordinator.onConnectionStarted(true);
 
-        coordinator.controlActionListener().onStereoStrengthSelected(HOST_AI, 1.9f);
+        coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(51, 0));
         advance(XrSettingsApplyCoordinator.STEREO_STRENGTH_SAVE_DELAY_MS - 1);
-        coordinator.controlActionListener().onStereoStrengthSelected(HOST_AI, 2.0f);
+        coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(52, 0));
         advance(XrSettingsApplyCoordinator.STEREO_STRENGTH_SAVE_DELAY_MS - 1);
         verify(host.controller, never()).commitStereoStrength(any());
 
@@ -290,33 +297,32 @@ public final class XrSettingsApplyCoordinatorTest {
     }
 
     @Test public void stoppingTheConnectionSavesAMovedStrengthAndStopsEverySend() {
-        stubStereoStrengths(1.75f, 1.75f, 1.75f);
+        stubStereoStrengths(null, null, 1.75f);
         coordinator.onConnectionStarted(true);
-        coordinator.controlActionListener().onStereoStrengthSelected(GAME, 1.9f);
-        coordinator.controlActionListener().onStereoStrengthSelected(GAME, 2.0f);
+        coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(51, 0));
+        coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(52, 0));
         int beforeStop = sentCount();
 
         coordinator.onConnectionStopping();
 
         verify(host.controller).commitStereoStrength(GAME);
         // Unknown again, so a reconnect does not call a capable host incapable.
-        assertEquals(com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.UNKNOWN,
-                coordinator.hostSbsStrengthSupport());
-        coordinator.controlActionListener().onStereoStrengthSelected(GAME, 2.1f);
+        assertEquals(StereoStrengthModel.HostSupport.UNKNOWN, coordinator.hostSbsDepthSupport());
+        coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(53, 0));
         coordinator.controlActionListener().onPresentationModeCommitted(GAME);
         advance(5_000L);
         assertEquals(beforeStop, sentCount());
     }
 
     @Test public void aNewConnectionSendsBothValuesAgain() {
-        stubStereoStrengths(2.0f, 1.6f, 1.75f);
+        stubStereoStrengths(depth(40, 0), depth(30, 0), 1.75f);
         coordinator.onConnectionStarted(true);
         coordinator.onConnectionStopping();
 
         coordinator.onConnectionStarted(true);
 
-        assertEquals(java.util.Arrays.asList(2.0f, 2.0f), sentTo(SOURCE_HOST_AI));
-        assertEquals(java.util.Arrays.asList(1.6f, 1.6f), sentTo(SOURCE_GAME));
+        assertEquals(java.util.Arrays.asList("40/0", "40/0"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Arrays.asList("30/0", "30/0"), sentTo(SOURCE_GAME));
     }
 
     private FakeHost host;

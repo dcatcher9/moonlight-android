@@ -40,7 +40,7 @@ public final class XrStreamPresenterHostTelemetryFormatTest {
                 1036, 584, 0, Float.NaN, Float.NaN, Float.NaN,
                 Float.NaN, Float.NaN, Float.NaN, 1.0f, Float.NaN,
                 0, 0, 10);
-        assertEquals("state initialized | raw valid 100.0% | reported pop n/a",
+        assertEquals("state initialized | raw valid 100.0%",
                 XrStatsFormat.formatHostV2Field(initializedOnly));
         String reported = XrStatsFormat.formatHostV2Field(telemetry);
         for (String unreported : new String[] {

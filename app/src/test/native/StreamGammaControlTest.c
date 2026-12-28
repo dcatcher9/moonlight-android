@@ -6,7 +6,7 @@
 
 CONNECTION_LISTENER_CALLBACKS ListenerCallbacks;
 unsigned int StreamGammaVersion;
-unsigned int HostSbsStrengthVersion;
+bool HostSbsDepthNegotiated;
 static int sends, acknowledgements;
 static uint8_t request[8];
 

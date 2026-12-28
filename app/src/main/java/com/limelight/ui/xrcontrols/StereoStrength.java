@@ -1,38 +1,20 @@
 package com.limelight.ui.xrcontrols;
 
 import com.limelight.sbs.ClientSbsV2CoordinateContract;
-import com.limelight.ui.PresentationMode;
 
 import java.util.Locale;
 
 /**
- * The 3D strength the viewer sets for Host AI 3D, Game 3D and Client AI 3D: its steps, its
- * saved-value key and its text. Each of the three modes keeps its own value; 2D and Movie 3D
- * have none.
+ * The 3D strength the viewer sets for Client AI 3D: its steps, its saved-value keys and its text.
+ * The headset applies it. Host AI 3D and Game 3D have the depth of {@link StereoDepth} instead.
  *
- * <p>The headset applies the Client AI 3D value itself. The other two go to the host, each
- * under its own source number. Host AI 3D's value is the strength of the host's conversion.
- * Game 3D scales the game's add-on strength by {@code value / 1.75}. Text games using
- * host depth take the Game 3D value directly.</p>
- *
- * <p>The range and the default come from {@link ClientSbsV2CoordinateContract}; the host
- * accepts the same range for both of its sources. Values are whole steps of 0.05, so a value
- * read back from storage or from the slider is always one of the {@link #STEP_COUNT} + 1 exact
- * floats that {@link #fromStep} returns.</p>
+ * <p>The range and the default come from {@link ClientSbsV2CoordinateContract}. Values are whole
+ * steps of 0.05, so a value read back from storage or from the pad is always one of the
+ * {@link #STEP_COUNT} + 1 exact floats that {@link #fromStep} returns.</p>
  *
  * <p>Stateless; safe from any thread.</p>
  */
 public final class StereoStrength {
-    public static final String VOLUME_KEY = "xr_stereo_volume_percent";
-
-    public static final int VOLUME_MAX = 350;
-    public static final int VOLUME_STEP = 5;
-
-    public static int volume(int percent) {
-        int bounded = Math.max(0, Math.min(VOLUME_MAX, percent));
-        return ((bounded + VOLUME_STEP / 2) / VOLUME_STEP) * VOLUME_STEP;
-    }
-
     public static final float DEFAULT = ClientSbsV2CoordinateContract.DEFAULT_POP_STRENGTH;
     public static final float MIN = ClientSbsV2CoordinateContract.MIN_POP_STRENGTH;
     public static final float MAX = ClientSbsV2CoordinateContract.MAX_POP_STRENGTH;
@@ -58,16 +40,6 @@ public final class StereoStrength {
     }
 
     private StereoStrength() {
-    }
-
-    /** Whether {@code mode} has a strength the viewer can set. */
-    public static boolean appliesTo(PresentationMode mode) {
-        return mode == PresentationMode.CLIENT_SBS_AI || isHostApplied(mode);
-    }
-
-    /** Whether the host applies {@code mode}'s strength, so that the host must support it. */
-    public static boolean isHostApplied(PresentationMode mode) {
-        return mode == PresentationMode.HOST_SBS_AI || mode == PresentationMode.GAME_3D;
     }
 
     /** The strength at {@code step}, clamped to the range. */

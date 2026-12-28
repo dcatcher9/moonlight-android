@@ -347,7 +347,20 @@
     <string name="xr_cinema_exit">退出影院</string>
     <string name="xr_focus">Focus</string>
     <string name="xr_focus_failure">无法切换 Focus，请重试。</string>
-    <string name="xr_volume">Volume</string>
-    <string name="xr_volume_pad_readout">Pop %1$s     Closer %2$s</string>
-    <string name="xr_volume_hint">Pop 调节前后层次，Closer 移动整个画面，Volume 调节物体表面起伏。</string>
+    <string name="xr_depth_title">3D 深度</string>
+    <string name="xr_depth_front">伸出屏幕</string>
+    <string name="xr_depth_behind">深入屏幕</string>
+    <string name="xr_depth_less">%1$s：减少</string>
+    <string name="xr_depth_more">%1$s：增加</string>
+    <string name="xr_depth_default">恢复默认</string>
+    <string name="xr_depth_screen">屏幕</string>
+    <string name="xr_depth_viewer">你</string>
+    <string name="xr_depth_note_hint">把小人拉近，把远山推远。</string>
+    <string name="xr_depth_note_strong">比较强。眼睛累了就调低一点。</string>
+    <string name="xr_depth_note_most">最多 %1$d %%。比较强，眼睛累了就调低一点。</string>
+    <string name="xr_depth_note_gives_way">前后合计最多 %1$d %%，所以另一头会让位。</string>
+    <string name="xr_depth_note_behind_eyes">屏幕这么大，再往后眼睛会吃力。</string>
+    <string name="xr_depth_note_behind_maximum">往后最多 %1$s %%。</string>
+    <string name="xr_depth_hint">更改立即生效，只为这个模式和当前应用保存。</string>
+    <string name="xr_depth_unsupported">这台电脑上的 Sunshine 3D 还不能从头显调节 3D 深度，请先在电脑上更新它。</string>
 </resources>

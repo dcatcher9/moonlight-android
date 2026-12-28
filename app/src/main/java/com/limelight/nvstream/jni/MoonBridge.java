@@ -425,20 +425,18 @@ public class MoonBridge {
     public static native boolean isStreamGammaSupported();
     public static native int sendStreamGamma(int mode, int requestId);
 
-    /** True once the host's SDP advertised Host SBS strength v1 on an encrypted control stream. */
-    public static native boolean isHostSbsStrengthSupported();
-    public static native boolean isHostSbsDepthPadSupported();
-    public static native boolean isHostSbsVolumeSupported();
-    public static native int sendHostSbsVolume(int source, float strength, int zeroHundredths, int volume);
-    public static native int sendHostSbsDepthPad(int source, float strength, int zeroHundredths);
-    /** Sources of {@link #sendHostSbsStrength}: whose strength the value is. */
-    public static final int HOST_SBS_STRENGTH_SOURCE_HOST_AI = 0;
-    public static final int HOST_SBS_STRENGTH_SOURCE_GAME = 1;
     /**
-     * Sends one source's 3D strength (reliable 0x300E, no acknowledgement). Returns a positive
-     * value when queued; zero or negative for an unsupported host or a refused source or value.
+     * True once the host's SDP advertised that it takes the 3D depth of this client's screen, on an
+     * encrypted control stream. {@link #sendHostSbsDepth} (reliable 0x300E) is not acknowledged; it
+     * returns a positive value when queued, and zero or a negative one for an unsupported host or a
+     * refused value.
      */
-    public static native int sendHostSbsStrength(int source, float strength);
+    public static native boolean isHostSbsDepthSupported();
+    /** Sources of {@link #sendHostSbsDepth}: whose depth the two numbers are. */
+    public static final int HOST_SBS_DEPTH_SOURCE_HOST_AI = 0;
+    public static final int HOST_SBS_DEPTH_SOURCE_GAME = 1;
+    /** Depths in tenths of a percent of the picture's width. */
+    public static native int sendHostSbsDepth(int source, int front, int behind);
 
     public static synchronized long setupBridge(VideoDecoderRenderer videoRenderer, AudioRenderer audioRenderer, NvConnectionListener connectionListener) {
         long sessionId = ++nextBridgeSessionId;

@@ -10,6 +10,7 @@ import com.limelight.preferences.session.SessionSettingsStore;
 import com.limelight.ui.xrcontrols.ClientSbsModeSettingsModel;
 import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
+import com.limelight.ui.xrcontrols.StereoDepth;
 import com.limelight.ui.xrcontrols.StereoStrength;
 import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
@@ -88,13 +89,15 @@ public final class XrSessionSettingsController {
             new EnumMap<>(PresentationMode.class);
 
     /**
-     * The 3D strength of each mode that has one. It is not part of the staged quality: a change
-     * applies to the running stream at once and is saved on its own, with no reconnect.
+     * The 3D strength of each mode that has one: the depth of Host AI 3D and Game 3D, without an
+     * entry where the viewer has set none, and the strength of Client AI 3D. It is not part of
+     * the staged quality: a change applies to the running stream at once and is saved on its own,
+     * with no reconnect.
      */
-    private final EnumMap<PresentationMode, Integer> volumes = new EnumMap<>(PresentationMode.class);
-    private final EnumMap<PresentationMode, Float> zeroAdjustments = new EnumMap<>(PresentationMode.class);
-    private final EnumMap<PresentationMode, Float> stereoStrengths =
+    private final EnumMap<PresentationMode, StereoDepth> stereoDepths =
             new EnumMap<>(PresentationMode.class);
+    private float stereoStrength;
+    private float zeroAdjustment;
 
     private final PresentationMode startupMode;
     /**
@@ -190,23 +193,15 @@ public final class XrSessionSettingsController {
             appliedModeQuality.put(mode, applied);
             pendingModeQuality.put(mode, new EnumMap<>(applied));
             appliedModeQualitySources.put(mode, sources);
-            if (StereoStrength.appliesTo(mode)) {
-                SharedPreferences settings = snapshot.preferencesForMode(mode);
-                stereoStrengths.put(mode, readStereoStrength(settings));
-                if (StereoStrength.isHostApplied(mode)) {
-                    try {
-                        volumes.put(mode, StereoStrength.volume(settings.getInt(StereoStrength.VOLUME_KEY, 100)));
-                    } catch (ClassCastException invalid) {
-                        volumes.put(mode, 100);
-                    }
-                }
-                try {
-                    zeroAdjustments.put(mode, StereoStrength.sanitizeZero(settings.getFloat(StereoStrength.ZERO_KEY, 0f)));
-                } catch (ClassCastException invalid) {
-                    zeroAdjustments.put(mode, 0f);
-                }
+            if (StereoDepth.appliesTo(mode)) {
+                setStereoDepth(mode, readStereoDepth(snapshot.preferencesForMode(mode)));
             }
         }
+        SharedPreferences clientSettings = snapshot.preferencesForMode(PresentationMode.CLIENT_SBS_AI);
+        stereoStrength = StereoStrength.sanitize(readFloat(clientSettings,
+                StereoStrength.PREFERENCE_KEY, StereoStrength.DEFAULT));
+        zeroAdjustment = StereoStrength.sanitizeZero(readFloat(clientSettings,
+                StereoStrength.ZERO_KEY, 0f));
         startupMode = PresentationMode.safeStartupMode(startupModeOverride != null
                 ? startupModeOverride
                 : snapshot.getRecord() != null
@@ -691,93 +686,96 @@ public final class XrSessionSettingsController {
         return false;
     }
 
-    /** The saved 3D strength of {@code mode}, which must be a mode that has one. */
-    public float getStereoStrength(PresentationMode mode) {
-        return requireStereoStrength(mode);
-    }
-
     /** Every mode's strength for the options pane; the caller supplies the host capability. */
     public StereoStrengthModel getStereoStrengthModel(
             StereoStrengthModel.HostSupport hostSupport) {
-        return new StereoStrengthModel(stereoStrengths.get(PresentationMode.HOST_SBS_AI),
-                stereoStrengths.get(PresentationMode.GAME_3D),
-                stereoStrengths.get(PresentationMode.CLIENT_SBS_AI), hostSupport,
-                getZeroAdjustment(PresentationMode.HOST_SBS_AI),
-                getZeroAdjustment(PresentationMode.GAME_3D),
-                getZeroAdjustment(PresentationMode.CLIENT_SBS_AI),
-                getVolume(PresentationMode.HOST_SBS_AI), getVolume(PresentationMode.GAME_3D));
+        return new StereoStrengthModel(getStereoDepth(PresentationMode.HOST_SBS_AI),
+                getStereoDepth(PresentationMode.GAME_3D), stereoStrength, zeroAdjustment,
+                hostSupport);
     }
 
-    public int getVolume(PresentationMode mode) {
-        return volumes.getOrDefault(mode, 100);
+    /** The viewer's depth for Host AI 3D or Game 3D, or null for the default. */
+    public StereoDepth getStereoDepth(PresentationMode mode) {
+        return stereoDepths.get(mode);
     }
 
     /**
-     * Records the viewer's strength for {@code mode}, moved onto the nearest step. Returns
-     * whether the value changed. The caller applies it to the stream and saves it with
+     * Records the viewer's depth for {@code mode}, null for the default. Returns whether it
+     * changed. The caller sends it to the host and saves it with {@link #commitStereoStrength}.
+     */
+    public boolean setStereoDepth(PresentationMode mode, StereoDepth depth) {
+        if (!StereoDepth.appliesTo(mode)) {
+            throw new IllegalArgumentException(mode + " has no 3D depth");
+        }
+        return !Objects.equals(depth, depth != null
+                ? stereoDepths.put(mode, depth) : stereoDepths.remove(mode));
+    }
+
+    /** The saved 3D strength of Client AI 3D. */
+    public float getStereoStrength() {
+        return stereoStrength;
+    }
+
+    public float getZeroAdjustment() {
+        return zeroAdjustment;
+    }
+
+    /**
+     * Records the viewer's strength, moved onto the nearest step. Returns whether the value
+     * changed. The caller applies it to the stream and saves it with
      * {@link #commitStereoStrength}.
      */
-    public boolean setStereoStrength(PresentationMode mode, float strength) {
-        return setStereoStrength(mode, strength, getZeroAdjustment(mode));
-    }
-
-    public float getZeroAdjustment(PresentationMode mode) {
-        requireStereoStrength(mode);
-        return zeroAdjustments.get(mode);
-    }
-
-    public boolean setStereoStrength(PresentationMode mode, float strength, float zero) {
-        return setStereoControls(mode, strength, zero, getVolume(mode));
-    }
-
-    public boolean setStereoControls(PresentationMode mode, float strength, float zero, int volume) {
-        float current = requireStereoStrength(mode);
-        int percent = StereoStrength.isHostApplied(mode) ? StereoStrength.volume(volume) : 100;
+    public boolean setStereoStrength(float strength, float zero) {
         if (!Float.isFinite(strength) || !Float.isFinite(zero)) {
             throw new IllegalArgumentException("3D strength must be finite");
         }
         float next = StereoStrength.sanitize(strength);
         float adjustment = StereoStrength.sanitizeZero(zero);
-        if (next == current && getZeroAdjustment(mode) == adjustment && getVolume(mode) == percent) {
+        if (next == stereoStrength && adjustment == zeroAdjustment) {
             return false;
         }
-        if (StereoStrength.isHostApplied(mode)) volumes.put(mode, percent);
-        stereoStrengths.put(mode, next);
-        zeroAdjustments.put(mode, adjustment);
+        stereoStrength = next;
+        zeroAdjustment = adjustment;
         return true;
     }
 
     /** Saves {@code mode}'s strength for this app on this PC, apart from any staged quality. */
     public boolean commitStereoStrength(PresentationMode mode) {
-        float strength = requireStereoStrength(mode);
         if (expectedLocalSessionId == null) {
             return false;
         }
-        SessionSettingsStore.Editor editor = store.edit(pc, app, expectedLocalSessionId).setModeValue(mode,
-                StereoStrength.PREFERENCE_KEY, strength, StereoStrength.DEFAULT)
-                .setModeValue(mode, StereoStrength.ZERO_KEY, getZeroAdjustment(mode), 0f);
-        if (StereoStrength.isHostApplied(mode)) {
-            editor.setModeValue(mode, StereoStrength.VOLUME_KEY, getVolume(mode), 100);
+        SessionSettingsStore.Editor editor = store.edit(pc, app, expectedLocalSessionId);
+        if (StereoDepth.appliesTo(mode)) {
+            // -1 stands for the default, which is not saved because each screen has its own.
+            StereoDepth depth = getStereoDepth(mode);
+            editor.setModeValue(mode, StereoDepth.FRONT_KEY, depth != null ? depth.front : -1, -1)
+                    .setModeValue(mode, StereoDepth.BEHIND_KEY, depth != null ? depth.behind : -1, -1);
+        } else {
+            editor.setModeValue(mode, StereoStrength.PREFERENCE_KEY, stereoStrength,
+                            StereoStrength.DEFAULT)
+                    .setModeValue(mode, StereoStrength.ZERO_KEY, zeroAdjustment, 0f);
         }
         return editor.commit();
     }
 
-    private float requireStereoStrength(PresentationMode mode) {
-        Float strength = stereoStrengths.get(Objects.requireNonNull(mode, "mode"));
-        if (strength == null) {
-            throw new IllegalArgumentException(mode + " has no 3D strength");
+    private static StereoDepth readStereoDepth(SharedPreferences preferences) {
+        try {
+            return StereoDepth.orNull(preferences.getInt(StereoDepth.FRONT_KEY, -1),
+                    preferences.getInt(StereoDepth.BEHIND_KEY, -1));
         }
-        return strength;
+        catch (ClassCastException e) {
+            // A value of another type under one of these keys is not a depth.
+            return null;
+        }
     }
 
-    private static float readStereoStrength(SharedPreferences preferences) {
+    private static float readFloat(SharedPreferences preferences, String key, float fallback) {
         try {
-            return StereoStrength.sanitize(preferences.getFloat(
-                    StereoStrength.PREFERENCE_KEY, StereoStrength.DEFAULT));
+            return preferences.getFloat(key, fallback);
         }
         catch (ClassCastException e) {
             // A value of another type under this key is not a strength; start from the default.
-            return StereoStrength.DEFAULT;
+            return fallback;
         }
     }
 

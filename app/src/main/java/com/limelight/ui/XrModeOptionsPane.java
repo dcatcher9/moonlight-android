@@ -23,7 +23,7 @@ import com.limelight.preferences.XrChoiceGroup;
 import com.limelight.ui.xrcontrols.ClientSbsModeSettingsModel;
 import com.limelight.ui.xrcontrols.ModeStreamQualityModel;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
-import com.limelight.ui.xrcontrols.StereoStrength;
+import com.limelight.ui.xrcontrols.StereoDepth;
 import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 import com.limelight.ui.xrcontrols.XrBitrateControl;
@@ -32,8 +32,8 @@ import com.limelight.ui.xrcontrols.XrControlPanelLayout;
 import com.limelight.ui.xrcontrols.XrControlUiState;
 import com.limelight.ui.xrcontrols.XrResolutionSelector;
 import com.limelight.ui.xrcontrols.XrSegmentedLadder;
-import com.limelight.ui.xrcontrols.XrStrengthControl;
 import com.limelight.ui.xrcontrols.XrDepthPad;
+import com.limelight.ui.xrcontrols.XrStereoDepthControl;
 
 import java.util.EnumMap;
 import java.util.List;
@@ -75,8 +75,14 @@ final class XrModeOptionsPane {
 
         StereoStrengthModel stereoStrengthModel();
 
-        /** Applies and saves a strength the viewer chose; returns true when it was taken. */
-        boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero, int volume);
+        /** How wide the picture stands in front of the viewer. */
+        int screenWidthCentimetres();
+
+        /** Applies and saves a depth the viewer chose; returns true when it was taken. */
+        boolean onStereoDepthSelected(PresentationMode mode, StereoDepth depth);
+
+        /** The same for the strength of Client AI 3D. */
+        boolean onClientStereoStrengthSelected(float strength, float zero);
 
         String modeLabel(PresentationMode mode);
 
@@ -166,7 +172,7 @@ final class XrModeOptionsPane {
     private XrChoiceGroup moviePictureFormatChoiceGroup;
     private TextView gameSourceStatusView;
     private TextView gameSourceDetailView;
-    private XrStrengthControl stereoStrengthControl;
+    private XrStereoDepthControl stereoDepthControl;
     private XrDepthPad depthPad;
     private TextView stereoStrengthHintView;
     /** String resource the hint shows; a change can alter the card's height. */
@@ -304,7 +310,7 @@ final class XrModeOptionsPane {
                     R.dimen.xr_text_emphasis, paletteColor(R.color.xr_text_secondary));
             sourceCard.addView(gameSourceDetailView);
         }
-        if (StereoStrength.appliesTo(mode)) {
+        if (StereoDepth.appliesTo(mode) || mode == PresentationMode.CLIENT_SBS_AI) {
             addStereoStrengthOptions(root, mode);
         }
 
@@ -601,27 +607,22 @@ final class XrModeOptionsPane {
     }
 
     /**
-     * The 3D strength card of Host AI 3D, Game 3D and Client AI 3D. Each mode shows its own
-     * saved value; moving the slider changes the running stream at once, with nothing to apply.
+     * The 3D depth card of Host AI 3D and Game 3D, or the 3D strength card of Client AI 3D.
+     * Each mode shows its own saved value; moving the control changes the running stream at
+     * once, with nothing to apply.
      */
     private void addStereoStrengthOptions(LinearLayout root, PresentationMode mode) {
-        LinearLayout card = createModeSourceCard(root,
-                activity.getString(R.string.xr_stereo_strength_title));
-        stereoStrengthControl = new XrStrengthControl(activity);
-        stereoStrengthControl.setOnStrengthChangedListener(
-                strength -> host.onStereoStrengthSelected(mode, strength, host.stereoStrengthModel().zeroFor(mode), host.stereoStrengthModel().volumeFor(mode)));
-        depthPad = new XrDepthPad(activity,
-                (strength, zero) -> host.onStereoStrengthSelected(mode, strength, zero, host.stereoStrengthModel().volumeFor(mode)));
-        card.addView(depthPad, new LinearLayout.LayoutParams(
+        boolean hostApplied = StereoDepth.appliesTo(mode);
+        LinearLayout card = createModeSourceCard(root, activity.getString(hostApplied
+                ? R.string.xr_depth_title : R.string.xr_stereo_strength_title));
+        if (hostApplied) {
+            stereoDepthControl = new XrStereoDepthControl(activity,
+                    depth -> host.onStereoDepthSelected(mode, depth));
+        } else {
+            depthPad = new XrDepthPad(activity, host::onClientStereoStrengthSelected);
+        }
+        card.addView(hostApplied ? stereoDepthControl : depthPad, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT));
-        card.addView(stereoStrengthControl, new LinearLayout.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT));
-        depthPad.setVolumeListener(percent -> {
-            StereoStrengthModel model = host.stereoStrengthModel();
-            return model.hasVolume(mode) && host.onStereoStrengthSelected(mode, model.strengthFor(mode),
-                    model.zeroFor(mode), percent);
-        });
         stereoStrengthHintView = controlText("", R.dimen.xr_text_emphasis,
                 paletteColor(R.color.xr_text_secondary));
         stereoStrengthHintView.setPadding(0, dimen(R.dimen.xr_space_sm), 0, 0);
@@ -629,46 +630,30 @@ final class XrModeOptionsPane {
         updateStereoStrengthView();
     }
 
-    private void resetStereoControls() {
-        PresentationMode mode = renderedModeOptionsMode;
-        if (mode != null && host.stereoStrengthModel().hasVolume(mode)
-                && host.onStereoStrengthSelected(mode, StereoStrength.DEFAULT, 0f, 100)) {
-            updateStereoStrengthView();
-        }
-    }
-
     /**
-     * Refreshes the strength card from the presenter's model. The slider stays usable during a
+     * Refreshes the card from the presenter's model. The control stays usable during a
      * settings transaction, because the strength is not part of one; it is disabled only when
-     * the session controls are, or while the host is not known to take a value it applies. The
-     * reason is shown only for a connected host that lacks the capability, not between
-     * connections.
+     * the session controls are, or while the host is not known to take a value it applies. A
+     * connected host that lacks the capability leaves one sentence, but not between connections.
      */
     void updateStereoStrengthView() {
         PresentationMode mode = renderedModeOptionsMode;
-        if (stereoStrengthControl == null || mode == null) {
+        if (stereoStrengthHintView == null || mode == null) {
             return;
         }
         StereoStrengthModel model = host.stereoStrengthModel();
-        boolean adjustable = model.isAdjustable(mode);
-        boolean showPad = model.hasPad(mode);
-        if ((depthPad.getVisibility() == View.VISIBLE) != showPad) {
-            depthPad.setVisibility(showPad ? View.VISIBLE : View.GONE);
-            scheduleModeOptionsPanelFit();
-        }
-        boolean showVolume = model.hasVolume(mode);
-        if (showVolume != depthPad.showsVolume()) scheduleModeOptionsPanelFit();
-        depthPad.setVolume(showVolume ? model.volumeFor(mode) : 100, showVolume ? this::resetStereoControls : null);
-        depthPad.setPosition(model.strengthFor(mode), model.zeroFor(mode));
-        depthPad.setEnabled(showPad && host.sessionControlsEnabled());
-        stereoStrengthControl.setVisibility(showPad ? View.GONE : View.VISIBLE);
-        stereoStrengthControl.setStrength(model.strengthFor(mode));
-        stereoStrengthControl.setEnabled(!showPad && adjustable && host.sessionControlsEnabled());
         boolean refused = model.isRefusedByHost(mode);
-        int hint = refused ? R.string.xr_stereo_strength_host_unsupported
-                : showVolume ? R.string.xr_volume_hint
-                : mode == PresentationMode.HOST_SBS_AI ? R.string.xr_stereo_strength_host_hint
-                : mode == PresentationMode.GAME_3D ? R.string.xr_stereo_strength_game_hint
+        boolean enabled = model.isAdjustable(mode) && host.sessionControlsEnabled();
+        if (stereoDepthControl != null) {
+            stereoDepthControl.setVisibility(refused ? View.GONE : View.VISIBLE);
+            stereoDepthControl.setDepth(model.depthFor(mode), host.screenWidthCentimetres());
+            stereoDepthControl.setEnabled(enabled);
+        } else {
+            depthPad.setPosition(model.clientStrength, model.clientZero);
+            depthPad.setEnabled(enabled);
+        }
+        int hint = refused ? R.string.xr_depth_unsupported
+                : stereoDepthControl != null ? R.string.xr_depth_hint
                 : R.string.xr_stereo_strength_client_hint;
         if (hint != stereoStrengthHintText) {
             stereoStrengthHintText = hint;
@@ -689,7 +674,7 @@ final class XrModeOptionsPane {
         moviePictureFormatChoiceGroup = null;
         gameSourceStatusView = null;
         gameSourceDetailView = null;
-        stereoStrengthControl = null;
+        stereoDepthControl = null;
         depthPad = null;
         stereoStrengthHintView = null;
         stereoStrengthHintText = 0;

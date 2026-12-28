@@ -150,9 +150,10 @@ final class XrStatsFormat {
         String valid = telemetry.hasValid(SbsDepthTelemetrySnapshot.VALID_DEPTH_FRACTION)
                 ? String.format(Locale.US, "%.1f%%", telemetry.validDepthFraction * 100.0f)
                 : "n/a";
-        String pop = telemetry.hasValid(SbsDepthTelemetrySnapshot.VALID_EFFECTIVE)
-                ? formatStatsFloat(telemetry.effectivePop, 3) : "n/a";
-        String result = ready + " | raw valid " + valid + " | reported pop " + pop;
+        String result = ready + " | raw valid " + valid;
+        if (telemetry.hasValid(SbsDepthTelemetrySnapshot.VALID_EFFECTIVE)) {
+            result += " | reported pop " + formatStatsFloat(telemetry.effectivePop, 3);
+        }
         if (telemetry.hasValid(SbsDepthTelemetrySnapshot.VALID_RANGE)) {
             result += " | raw range width " + formatStatsFloat(telemetry.effectiveRangeWidth, 4);
         }

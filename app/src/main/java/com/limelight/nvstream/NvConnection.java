@@ -70,7 +70,6 @@ public class NvConnection {
     private HostSessionLaunchRequest launchRequest;
 
     public boolean isStreamGammaV1Supported() { return context.streamGammaV1Supported; }
-    public boolean isHostSbsStrengthV1Supported() { return context.hostSbsStrengthV1Supported; }
 
     /** Authenticated serverinfo {@code GameProviderV1Supported=1} from this connection's launch. */
     public boolean isGameProviderV1Supported() { return context.gameProviderV1Supported; }
@@ -361,8 +360,6 @@ public class NvConnection {
         context.gameProviderV1Supported = NvHTTP.isGameProviderV1Supported(
                 serverInfo, serverInfoResponse.authenticated);
         context.streamGammaV1Supported = NvHTTP.isStreamGammaV1Supported(
-                serverInfo, serverInfoResponse.authenticated);
-        context.hostSbsStrengthV1Supported = NvHTTP.isHostSbsStrengthV1Supported(
                 serverInfo, serverInfoResponse.authenticated);
         context.expectedHostSessionId = null;
         context.hostSessionId = null;

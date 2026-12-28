@@ -201,38 +201,40 @@ gamma option deliberately retries; selecting the already active option otherwise
 Reconnect and later launches of the same app on the same PC restore the desired setting through
 launch/resume. Every new connection still requires fresh host confirmation before reporting it active.
 
-**3D strength** is one pad in Host AI 3D, Game 3D and Client AI 3D. Moving right increases
-depth from 1.5 to 3.5 in steps of 0.05. Moving up increases normalized zero adjustment from
-−0.20 to +0.80 in steps of 0.01, bringing the scene closer. Each mode saves both values per
-app and paired PC shortly after the gesture, with no Apply or reconnect. Existing depth
-values survive the upgrade. Default restores (2.00, 0.00). 2D and Movie 3D have no pad.
+**3D depth** is one control in Host AI 3D and Game 3D, and each mode has its own value. It shows
+the scene from the side: mountains, trees and a person between the screen and the viewer. **In
+front of the screen** says how far the nearest things come out of the screen, **Behind the screen**
+how far the background lies behind it, both as the distance between the left and the right picture
+in percent of the picture's width. In front reaches 8.0, and both together are at most 8. Behind
+ends where the two pictures of the background would be further apart than the viewer's eyes
+(6.3 cm) on the headset's screen, and at 3.1 at most. A scene starts with 5.0 and 0; on a screen
+wider than 3.56 m In front starts with `5.0 * 3.56 / width`. `StereoDepth` owns these rules, which
+the host's web page shares for AR glasses and shutter monitors. The two have nothing else in
+common: the web page neither shows nor changes the headset's depth.
 
-- The headset applies the Client AI 3D value itself, on every host
-  ([Depth Coordinate V2](#adaptive-client-sbs-depth-coordinate-v2)).
-- The host applies the other two. The Host AI 3D value is the strength of the host's conversion.
-  For ReShade exports the Game 3D value scales the game's own strength by `value / 1.75`,
-  so 1.75 leaves it unchanged and the default 2.0 adds about 14% before clamping.
-  Text games using host depth take the Game 3D value directly.
+- The app saves a mode's value per app and paired PC shortly after the gesture. A change is seen at
+  once, without Apply or reconnect. **Default** clears the saved value.
+- The host must announce the exact SDP attribute `x-ss-video.hostSbsDepthLayoutVersion:1`; the
+  client sends no SDP attribute and no launch field for it. On any other host the card holds one
+  sentence instead of the control, and nothing is sent.
+- The reliable encrypted control message `0x300E` goes from the client to the host only and is
+  exactly six little-endian bytes: `{u8 version=4, u8 mode, u16 front, u16 behind}`, mode 0 for Host
+  AI 3D and 1 for Game 3D, the two ends in tenths of a percent. The host does not answer. When the
+  control stream is up the client sends the values of both modes, from then on each at every
+  change. `StereoDepthSender` sends for one mode: at most every 22 ms under a moving hand, always
+  ending with the newest value. A send that failed is repeated by the next change or by the next
+  entry into the mode, never by a timer.
+- What is sent is what the headset's screen allows. A wider screen only shows less of the far end,
+  and a smaller one brings it back, because the saved value stays. A mode without a saved value
+  goes along with the default of the screen's width.
 
-The host-applied values require fresh authenticated `HostSbsStrengthV1Supported=1` serverinfo plus
-the host's SDP `x-ss-video.hostSbsStrengthVersion:1`; the client sends no SDP attribute and no
-launch field for them. On any other host both sliders are shown disabled with the reason, and no
-strength message is sent. The reliable encrypted control request `0x300E` is exactly eight
-little-endian bytes: `{u8 version=1, u8 source, u16 reserved=0, f32 strength}`, where source `0` is
-Host AI 3D and `1` is Game 3D. With the additional exact SDP attribute
-`x-ss-video.hostSbsDepthPadVersion:1`, the same request carries version 2,
-signed adjustment hundredths in byte 2 and zero in byte 3. With the additional exact
-`x-ss-video.hostSbsVolumeVersion:1` attribute, both host modes send version 3 with
-the saved Volume in 5% steps in byte 3 (0–70 for 0–350%, default 100%). One pad and one slider
-share a session panel. Reset sends (2.00, 0.00, 100) in one request. At 90 Hz
-both modes coalesce the latest triplet every 22 ms. Client AI keeps its local pad.
-Older strength-capable
-hosts keep the horizontal slider and version 1. There is no acknowledgement. The host keeps the last value of each
-source for the whole session and uses the default until it receives one. The client therefore
-sends both saved pairs once when the control stream is up, a source's pair while its control
-moves (22 ms between Host AI pad sends at 90 Hz, 33 ms for other pads, 200 ms for
-legacy sliders, always ending with the newest), and a source's value again on
-entering its mode when the host does not yet hold it. A failed send is not retried on a timer.
+**3D strength** is the pad of Client AI 3D, whose value the headset applies itself, on every host
+([Depth Coordinate V2](#adaptive-client-sbs-depth-coordinate-v2)). Moving right increases depth
+from 1.5 to 3.5 in steps of 0.05. Moving up increases normalized zero adjustment from −0.20 to
++0.80 in steps of 0.01, bringing the scene closer. Both values are saved per app and paired PC
+shortly after the gesture, with no Apply or reconnect. Default restores (2.00, 0.00).
+
+2D and Movie 3D have neither control.
 
 The standard **Video frame pacing** list is the only decoder release-policy control. **Prefer lowest
 latency** nonblockingly drains ready MediaCodec outputs, discards superseded buffers, and immediately
@@ -777,7 +779,7 @@ engine from the renderer thread.
 
 ## Adaptive Client SBS Depth Coordinate V2
 
-Client SBS and Host SBS AI expose one manual depth parameter, the per-mode
+Client SBS has one manual depth control, its
 [3D strength](#shared-stream-behavior). Client geometry consumes the
 original ZipDepth raw high-is-near field directly. It follows the current Host AI linear adaptive
 coordinate structure and the Host/Game slope-conditioning and inverse-warp design. The former
@@ -1529,14 +1531,20 @@ stream restart.
 
 2D and Host AI rows also show their presentation/source status. Client AI adds only its fixed
 ZipDepth identity, resolution-derived aspect bucket, and live GPU backend status; it has no model
-selector, convergence, balance, or depth-inference cadence controls. Host AI, Game and Client AI
-each show a [3D strength](#shared-stream-behavior) card above the quality rows. The row fills
+selector, convergence, balance, or depth-inference cadence controls. Host AI and Game show a
+[3D depth](#shared-stream-behavior) card above the quality rows. On its left is the side view, in
+which the person, the mountains and the grip below each of them can be pulled; on the empty floor
+the nearer end is. A pull starts after 16 dp and only the way of the hand counts, so a trembling
+hand changes nothing and nothing jumps. On its right are the two numbers with minus and plus, which
+move by 0.1 and repeat while held, one sentence that says why an end stops, and **Default**. Client
+AI shows a
+[3D strength](#shared-stream-behavior) card there. The row fills
 the card width, with the live values, sample side view and **Default** on the left. The pad on the right
 accepts taps and drags, with a 58 dp grip and a diamond at the default. The neutral row
-is two-thirds of the way down the active grid. The 41 × 61 dots
+is four-fifths of the way down the active grid. The 41 × 101 dots
 mark every selectable pair. The grip tracks the pinch continuously and settles on the selected
-dot at release. **Default** clears both overrides for the open
-mode. The control stays usable during settings transactions.
+dot at release. **Default** clears both overrides. Both controls stay usable during settings
+transactions.
 Game's card identifies
 ReShade or a compatible provider and reflects host-confirmed source status, without a provider
 selector, Ready toggle, or image heuristic. Movie's card exposes only the implemented 2D/Half SBS/Full SBS interpretation
@@ -1769,7 +1777,8 @@ client pane has no
 cut, history or depth-change rows; retired stretch/recenter/subject/Bestv2
 and adaptive-pop fields are not live geometry.
 
-Host pop is the host's reported strength, not the Client AI 3D value. Host telemetry
+Host pop is the strength that an earlier host reports, not the Client AI 3D value; a host that
+takes the 3D depth reports none, and the row leaves it out. Host telemetry
 v2 does not report adaptive zero, amplitude, percentiles, controller clock or a geometry-policy
 revision. The pane must not infer those values from retired subject/anchor fields or use the
 legacy adaptive-pop flag as proof of the new camera policy. Host pipeline readiness and finite

@@ -1,12 +1,9 @@
 package com.limelight.ui.xrcontrols;
 
 import static org.junit.Assert.assertEquals;
-import static org.junit.Assert.assertFalse;
-import static org.junit.Assert.assertNotEquals;
 import static org.junit.Assert.assertTrue;
 
 import com.limelight.sbs.ClientSbsV2CoordinateContract;
-import com.limelight.ui.PresentationMode;
 
 import org.junit.Test;
 
@@ -71,59 +68,5 @@ public class StereoStrengthTest {
         } finally {
             java.util.Locale.setDefault(previous);
         }
-    }
-
-    @Test
-    public void onlyTheThreeDepthModesHaveAStrengthAndTheHostAppliesTwoOfThem() {
-        for (PresentationMode mode : PresentationMode.values()) {
-            boolean expected = mode == PresentationMode.HOST_SBS_AI
-                    || mode == PresentationMode.GAME_3D
-                    || mode == PresentationMode.CLIENT_SBS_AI;
-            assertEquals(mode.name(), expected, StereoStrength.appliesTo(mode));
-            assertEquals(mode.name(), expected && mode != PresentationMode.CLIENT_SBS_AI,
-                    StereoStrength.isHostApplied(mode));
-        }
-    }
-
-    @Test
-    public void modelKeepsOneValueForEachModeAndGatesOnlyTheHostAppliedOnes() {
-        StereoStrengthModel model = new StereoStrengthModel(2.0f, 1.6f, 2.5f,
-                StereoStrengthModel.HostSupport.UNSUPPORTED);
-        assertEquals(2.0f, model.strengthFor(PresentationMode.HOST_SBS_AI), 0.0f);
-        assertEquals(1.6f, model.strengthFor(PresentationMode.GAME_3D), 0.0f);
-        assertEquals(2.5f, model.strengthFor(PresentationMode.CLIENT_SBS_AI), 0.0f);
-        assertEquals(StereoStrength.DEFAULT,
-                model.strengthFor(PresentationMode.MOVIE_3D), 0.0f);
-        assertFalse(model.isAdjustable(PresentationMode.HOST_SBS_AI));
-        assertFalse(model.isAdjustable(PresentationMode.GAME_3D));
-        assertTrue(model.isAdjustable(PresentationMode.CLIENT_SBS_AI));
-        assertFalse(model.isAdjustable(PresentationMode.NORMAL));
-        assertFalse(model.isAdjustable(PresentationMode.MOVIE_3D));
-        assertTrue(model.isRefusedByHost(PresentationMode.HOST_SBS_AI));
-        assertTrue(model.isRefusedByHost(PresentationMode.GAME_3D));
-        assertFalse(model.isRefusedByHost(PresentationMode.CLIENT_SBS_AI));
-
-        // Between connections the host-applied sliders are off, but no host has refused them.
-        StereoStrengthModel unknown = StereoStrengthModel.DEFAULTS;
-        assertFalse(unknown.isAdjustable(PresentationMode.HOST_SBS_AI));
-        assertFalse(unknown.isAdjustable(PresentationMode.GAME_3D));
-        assertTrue(unknown.isAdjustable(PresentationMode.CLIENT_SBS_AI));
-        assertFalse(unknown.isRefusedByHost(PresentationMode.HOST_SBS_AI));
-        assertFalse(unknown.isRefusedByHost(PresentationMode.GAME_3D));
-
-        StereoStrengthModel supported = new StereoStrengthModel(2.0f, 1.6f, 2.5f,
-                StereoStrengthModel.HostSupport.SUPPORTED);
-        assertTrue(supported.isAdjustable(PresentationMode.HOST_SBS_AI));
-        assertTrue(supported.isAdjustable(PresentationMode.GAME_3D));
-        assertFalse(supported.isAdjustable(PresentationMode.MOVIE_3D));
-        assertFalse(supported.isRefusedByHost(PresentationMode.HOST_SBS_AI));
-
-        StereoStrengthModel moved = supported.withStrength(PresentationMode.GAME_3D, 2.2f);
-        assertEquals(2.0f, moved.hostStrength, 0.0f);
-        assertEquals(2.2f, moved.gameStrength, 0.0f);
-        assertEquals(2.5f, moved.clientStrength, 0.0f);
-        assertEquals(StereoStrengthModel.HostSupport.SUPPORTED, moved.hostSupport);
-        assertNotEquals(supported.gameStrength, moved.gameStrength, 0.0f);
-        assertTrue(supported == supported.withStrength(PresentationMode.NORMAL, 2.2f));
     }
 }

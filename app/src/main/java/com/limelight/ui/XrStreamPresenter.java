@@ -50,6 +50,7 @@ import com.limelight.ui.xrcontrols.AuthoredStereoModeState;
 import com.limelight.ui.xrcontrols.GameStereoSourceState;
 import com.limelight.ui.xrcontrols.AuthoredStereoModeState.MoviePictureFormat;
 import com.limelight.ui.xrcontrols.SessionSettingsModel;
+import com.limelight.ui.xrcontrols.StereoDepth;
 import com.limelight.ui.xrcontrols.StereoStrengthModel;
 import com.limelight.ui.xrcontrols.StreamQualityTuple;
 import com.limelight.ui.xrcontrols.XrBitrateRecommendation;
@@ -129,20 +130,21 @@ public class XrStreamPresenter {
         }
 
         /**
-         * The viewer moved the 3D strength of Host AI 3D, Game 3D or Client AI 3D. The
-         * listener applies it to the running stream at once and saves it; it is not a staged
-         * setting. Returns true when the value was taken.
+         * The viewer moved the 3D depth of Host AI 3D or Game 3D, or went back to its default,
+         * which is null. The listener applies it to the running stream at once and saves it; it
+         * is not a staged setting. Returns true when the value was taken.
          */
-        default boolean onStereoStrengthSelected(PresentationMode mode, float strength) {
+        default boolean onStereoDepthSelected(PresentationMode mode, StereoDepth depth) {
             return false;
         }
 
-        default boolean onStereoPadSelected(PresentationMode mode, float strength, float zero) {
-            return onStereoStrengthSelected(mode, strength);
+        /** The same for the 3D strength of Client AI 3D. */
+        default boolean onClientStereoStrengthSelected(float strength, float zero) {
+            return false;
         }
 
-        default boolean onStereoControlsSelected(PresentationMode mode, float strength, float zero, int volume) {
-            return onStereoPadSelected(mode, strength, zero);
+        /** The picture stands this wide in front of the viewer, which limits a mode's depth. */
+        default void onScreenWidthChanged(int centimetres) {
         }
 
         default void onPresentationModeCommitted(PresentationMode mode) {
@@ -259,6 +261,7 @@ public class XrStreamPresenter {
     private ClientSbsModeSettingsModel clientSbsModeSettingsModel;
     /** The 3D strength of each mode that has one, as the mode options pane shows it. */
     private StereoStrengthModel stereoStrengthModel = StereoStrengthModel.DEFAULTS;
+    private int screenWidthCentimetres = StereoDepth.REFERENCE_WIDTH_CENTIMETRES;
     /** A requested setting still differs from the live connection. */
     private boolean reconnectPending;
     /** Whether applying that staged state must reconnect rather than change the stream live. */
@@ -741,9 +744,18 @@ public class XrStreamPresenter {
                     }
 
                     @Override
-                    public boolean onStereoStrengthSelected(PresentationMode mode,
-                                                            float strength, float zero, int volume) {
-                        return XrStreamPresenter.this.onStereoStrengthSelected(mode, strength, zero, volume);
+                    public int screenWidthCentimetres() {
+                        return screenWidthCentimetres;
+                    }
+
+                    @Override
+                    public boolean onStereoDepthSelected(PresentationMode mode, StereoDepth depth) {
+                        return XrStreamPresenter.this.onStereoDepthSelected(mode, depth);
+                    }
+
+                    @Override
+                    public boolean onClientStereoStrengthSelected(float strength, float zero) {
+                        return XrStreamPresenter.this.onClientStereoStrengthSelected(strength, zero);
                     }
 
                     @Override
@@ -826,6 +838,7 @@ public class XrStreamPresenter {
     /** Install or replace the settings/session bridge after StreamContainer creates the presenter. */
     public void setControlActionListener(ControlActionListener listener) {
         controlActionListener = listener != null ? listener : NO_OP_CONTROL_ACTION_LISTENER;
+        controlActionListener.onScreenWidthChanged(screenWidthCentimetres);
     }
 
     /**
@@ -1079,16 +1092,48 @@ public class XrStreamPresenter {
         modeOptionsPane.updateStereoStrengthView();
     }
 
-    /** The slider moved: the listener applies and saves the value; nothing is staged. */
-    private boolean onStereoStrengthSelected(PresentationMode mode, float strength, float zero, int volume) {
+    /** The control moved: the listener applies and saves the value; nothing is staged. */
+    private boolean onStereoDepthSelected(PresentationMode mode, StereoDepth depth) {
         if (!sessionControlsEnabled || !stereoStrengthModel.isAdjustable(mode)
-                || !(stereoStrengthModel.hasVolume(mode)
-                    ? controlActionListener.onStereoControlsSelected(mode, strength, zero, volume)
-                    : controlActionListener.onStereoPadSelected(mode, strength, zero))) {
+                || !controlActionListener.onStereoDepthSelected(mode, depth)) {
             return false;
         }
-        stereoStrengthModel = stereoStrengthModel.withControls(mode, strength, zero, volume);
+        stereoStrengthModel = stereoStrengthModel.withDepth(mode, depth);
         return true;
+    }
+
+    private boolean onClientStereoStrengthSelected(float strength, float zero) {
+        if (!sessionControlsEnabled
+                || !controlActionListener.onClientStereoStrengthSelected(strength, zero)) {
+            return false;
+        }
+        stereoStrengthModel = stereoStrengthModel.withStrength(strength, zero);
+        return true;
+    }
+
+    /** Reads how wide the picture stands in front of the viewer, which limits a mode's depth. */
+    private void publishScreenWidth() {
+        if (!surfaceEntityUsable()) {
+            return;
+        }
+        try {
+            SurfaceEntity.Shape shape = surfaceEntity.getShape();
+            if (shape instanceof SurfaceEntity.Shape.Quad) {
+                setScreenWidth(((SurfaceEntity.Shape.Quad) shape).getExtents().getWidth()
+                        * surfaceEntity.getNonUniformScale(Space.REAL_WORLD).getX());
+            }
+        } catch (Throwable error) {
+            LimeLog.warning("XR: the width of the screen is unknown: " + error);
+        }
+    }
+
+    private void setScreenWidth(float metres) {
+        int centimetres = StereoDepth.screenCentimetres(metres);
+        if (centimetres != 0 && centimetres != screenWidthCentimetres) {
+            screenWidthCentimetres = centimetres;
+            modeOptionsPane.updateStereoStrengthView();
+            controlActionListener.onScreenWidthChanged(centimetres);
+        }
     }
 
     /** Prevent late settings or mode-choice taps after stream teardown begins. */
@@ -1389,6 +1434,7 @@ public class XrStreamPresenter {
         // reachable without hiding primary navigation in a submenu. The panel is parented to
         // the quad so it follows when the user moves it.
         buildControlBar(panelHeightMeters);
+        publishScreenWidth();
 
         // Hand the decoder the entity's surface directly. The hardware decoder feeds the
         // SurfaceEntity with no extra GL pass, which keeps latency minimal. (An earlier "black
@@ -2249,6 +2295,7 @@ public class XrStreamPresenter {
         transientMessagePanel.reposition();
         glanceStrip.reposition(videoHeightMeters);
         updateGlancePanel();
+        publishScreenWidth();
     }
 
     /**

@@ -33,7 +33,7 @@ JNIEXPORT jboolean JNICALL
 Java_com_limelight_nvstream_jni_MoonBridge_sendFocus(JNIEnv* env, jclass clazz, jint mode, jint sequence) {
     if (mode < 0 || mode > 2 || sequence < 1 || sequence > 65535 ||
             !(LiGetHostFeatureFlags() & 0x00400000u) ||
-            packetTypes != packetTypesGen7Enc || !LiIsHostSbsStrengthSupported()) {
+            packetTypes != packetTypesGen7Enc) {
         return JNI_FALSE;
     }
     const uint8_t payload[4] = {2, (uint8_t)mode, (uint8_t)sequence, (uint8_t)(sequence >> 8)};

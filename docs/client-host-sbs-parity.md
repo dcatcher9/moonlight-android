@@ -44,6 +44,10 @@ future work in the host roadmap.
 > **2026-11-14:** the client scene-cut pipeline was removed; scene-cut statements in this
 > section are historical. See [Depth health](android-xr-sbs.md#depth-health).
 
+> **2026-12-27:** Host AI 3D has a new depth formula, warp and text protection, set by the two
+> numbers of [3D depth](android-xr-sbs.md#shared-stream-behavior); the host's `docs/host-sbs.md`
+> owns them. What this section says about them describes the host before. Client AI is unchanged.
+
 Client AI now follows the current Host AI coordinate structure: continuously observed raw mean
 and robust relative amplitude, linear displacement with a separate hard bound, shared vertical
 and horizontal slope constraints, and the strict contractive inverse. Its per-graph ZipDepth

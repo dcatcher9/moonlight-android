@@ -490,8 +490,8 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         xrSessionSettingsController.setClientSbsPipelineContract(
                 streamContainer.getClientSbsPipelineContract());
         // The renderer starts from the strength saved for Client AI 3D, whichever mode is first.
-        streamContainer.setClientSbsPopStrength(xrSessionSettingsController.getStereoStrength(
-                PresentationMode.CLIENT_SBS_AI), xrSessionSettingsController.getZeroAdjustment(PresentationMode.CLIENT_SBS_AI));
+        streamContainer.setClientSbsPopStrength(xrSessionSettingsController.getStereoStrength(),
+                xrSessionSettingsController.getZeroAdjustment());
         xrSessionSettingsController.setLiveVideoModeSupported(atomicPresentationV2Supported);
         presenter.setHostControlExtensionsSupported(hostSessionIdSupported);
         presenter.setAtomicPresentationV2Supported(atomicPresentationV2Supported);
@@ -535,7 +535,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 xrSessionSettingsController.hasPendingChanges(),
                 xrSessionSettingsController.autoChangesRequireReconnect());
         presenter.setStereoStrengthModel(xrSessionSettingsController.getStereoStrengthModel(
-                xrSettingsApply.hostSbsStrengthSupport()));
+                xrSettingsApply.hostSbsDepthSupport()));
         presenter.setSettingsRequestedPresentationMode(xrSettingsApply.forcedReconnect
                 ? xrSessionSettingsController.getSelectedMode() : null);
         presenter.setSettingsTransactionPending(xrSettingsApply.transactionPending());
@@ -3572,16 +3572,12 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         final boolean negotiatedGameProviderV1 = refreshGameProviderV1Support();
         final boolean negotiatedStreamGamma = conn != null && conn.isStreamGammaV1Supported()
                 && MoonBridge.isStreamGammaSupported();
-        // Serverinfo and the host's SDP must both advertise the strength message.
-        final boolean negotiatedHostSbsStrength = conn != null
-                && conn.isHostSbsStrengthV1Supported() && MoonBridge.isHostSbsStrengthSupported();
-        final boolean negotiatedFocus = negotiatedHostSbsStrength && negotiatedAtomicPresentationV2
+        final boolean negotiatedHostSbsDepth = MoonBridge.isHostSbsDepthSupported();
+        final boolean negotiatedFocus = negotiatedAtomicPresentationV2
                 && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_V1) != 0
                 && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_STATUS_V2) != 0;
         final boolean negotiatedFocusHdr = negotiatedFocus
                 && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_HDR_V1) != 0;
-        final boolean negotiatedDepthPad = negotiatedHostSbsStrength && MoonBridge.isHostSbsDepthPadSupported();
-        final boolean negotiatedVolume = negotiatedDepthPad && MoonBridge.isHostSbsVolumeSupported();
         runOnUiThread(new Runnable() {
             @Override
             public void run() {
@@ -3604,9 +3600,9 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                     presenter.setGameProviderV1Supported(negotiatedGameProviderV1);
                     presenter.setFocusSupported(negotiatedFocus, negotiatedFocusHdr);
                 }
-                // Sends the saved Host AI 3D and Game 3D strengths before either mode can be
+                // Sends the saved Host AI 3D and Game 3D depths before either mode can be
                 // entered on this connection.
-                xrSettingsApply.onConnectionStarted(negotiatedHostSbsStrength, negotiatedDepthPad, negotiatedVolume);
+                xrSettingsApply.onConnectionStarted(negotiatedHostSbsDepth);
                 if (xrSessionSettingsController != null) {
                     xrSessionSettingsController.setLiveVideoModeSupported(
                             negotiatedAtomicPresentationV2);
