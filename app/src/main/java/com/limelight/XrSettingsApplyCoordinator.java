@@ -86,6 +86,9 @@ final class XrSettingsApplyCoordinator {
             StereoStrengthModel.HostSupport.UNKNOWN;
     /** How wide the picture stands in front of the viewer; it limits what a depth gives. */
     private int screenWidthCentimetres = StereoDepth.REFERENCE_WIDTH_CENTIMETRES;
+    // Only the requested host mode uses the future quad. The UI still shows the current one.
+    private PresentationMode pendingDepthMode;
+    private int pendingDepthWidth;
     /** Modes whose strength changed since it was last written to the session record. */
     private final EnumSet<PresentationMode> stereoStrengthSaveQueued =
             EnumSet.noneOf(PresentationMode.class);
@@ -222,11 +225,27 @@ final class XrSettingsApplyCoordinator {
         @Override
         public void onScreenWidthChanged(int centimetres) {
             screenWidthCentimetres = centimetres;
+            if (pendingDepthMode != null) {
+                // A resize can exceed the prediction before the decoder confirms the new frame.
+                pendingDepthWidth = Math.max(pendingDepthWidth, centimetres);
+            }
             XrSessionSettingsController controller = host.settingsController();
             if (controller != null) {
                 hostSbsDepth.forEach((mode, sender) ->
                         sender.onDepthChanged(depthOnScreen(controller, mode)));
             }
+        }
+
+        @Override
+        public boolean onPendingDepthWidth(PresentationMode mode, int centimetres) {
+            if (centimetres == 0 && pendingDepthMode != mode) {
+                return true;
+            }
+            pendingDepthMode = centimetres == 0 ? null : mode;
+            pendingDepthWidth = centimetres;
+            XrSessionSettingsController controller = host.settingsController();
+            return controller == null || hostSbsDepth.get(mode).prepareForVideoMode(
+                    depthOnScreen(controller, mode));
         }
 
         @Override
@@ -345,7 +364,7 @@ final class XrSettingsApplyCoordinator {
     /** What the viewer's screen allows of the depth saved for {@code mode}. */
     private StereoDepth depthOnScreen(XrSessionSettingsController controller, PresentationMode mode) {
         return StereoDepth.onScreen(controller != null ? controller.getStereoDepth(mode) : null,
-                screenWidthCentimetres);
+                mode == pendingDepthMode ? pendingDepthWidth : screenWidthCentimetres);
     }
 
     private void queueStereoStrengthSave(PresentationMode mode) {
@@ -368,6 +387,8 @@ final class XrSettingsApplyCoordinator {
 
     /** Drops every queued or pending settings step when the connection stops. */
     void onConnectionStopping() {
+        pendingDepthMode = null;
+        pendingDepthWidth = 0;
         // The handler's callbacks may be cleared with the connection, so save the strength now.
         saveQueuedStereoStrengths();
         hostSbsDepthSupport = StereoStrengthModel.HostSupport.UNKNOWN;

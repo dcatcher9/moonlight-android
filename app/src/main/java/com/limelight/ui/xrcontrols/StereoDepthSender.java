@@ -82,6 +82,17 @@ public final class StereoDepthSender {
         requestSend();
     }
 
+    /** A geometry request must follow its depth on the reliable stream, even during a drag. */
+    public boolean prepareForVideoMode(StereoDepth depth) {
+        cancelDelayedSend();
+        desired = depth;
+        if (!supported || desired.equals(lastSent)) {
+            return true;
+        }
+        sendNow();
+        return desired.equals(lastSent);
+    }
+
     /** The mode was entered; repairs a value the host does not hold, such as a failed send. */
     public void onModeEntered() {
         requestSend();

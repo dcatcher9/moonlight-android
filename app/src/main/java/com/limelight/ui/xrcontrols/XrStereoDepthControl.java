@@ -77,7 +77,13 @@ public final class XrStereoDepthControl extends LinearLayout {
         defaultButton = button();
         defaultButton.setText(R.string.xr_depth_default);
         defaultButton.setPadding(dp(32), 0, dp(32), 0);
-        defaultButton.setOnClickListener(v -> select(initial(), End.FRONT));
+        defaultButton.setOnClickListener(v -> {
+            // A resize can make the saved pair look exactly like the current default.
+            if (isEnabled() && set != null && listener.select(null)) {
+                set = null;
+                show(initial(), End.FRONT);
+            }
+        });
         LayoutParams defaultParams = new LayoutParams(
                 LayoutParams.WRAP_CONTENT, dimen(R.dimen.xr_control_primary));
         column.addView(defaultButton, defaultParams);
@@ -141,7 +147,7 @@ public final class XrStereoDepthControl extends LinearLayout {
         front.refresh(usable);
         behind.refresh(usable);
         setText(note, noteText());
-        enable(defaultButton, usable && !shown.equals(initial()));
+        enable(defaultButton, usable && set != null);
     }
 
     private String noteText() {

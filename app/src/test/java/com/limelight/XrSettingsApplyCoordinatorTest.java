@@ -153,6 +153,54 @@ public final class XrSettingsApplyCoordinatorTest {
         verify(host.controller, never()).commitStereoStrength(any());
     }
 
+    @Test public void depthForNewGeometryPrecedesTheRequestAndDoesNotChangeTheOtherMode() {
+        stubStereoStrengths(depth(40, 17), null, 2.5f);
+        XrStreamPresenter.ControlActionListener listener = coordinator.controlActionListener();
+        coordinator.onConnectionStarted(true);
+        // A pending drag would normally wait for the 22 ms coalescing interval.
+        listener.onStereoDepthSelected(HOST_AI, depth(41, 17));
+        assertTrue(listener.onPendingDepthWidth(HOST_AI, 474));
+        assertEquals(java.util.Arrays.asList("40/17", "41/13"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Collections.singletonList("50/0"), sentTo(SOURCE_GAME));
+        advance(50);
+        listener.onScreenWidthChanged(474);
+        listener.onPendingDepthWidth(HOST_AI, 0);
+        advance(50);
+        assertEquals(2, sentTo(SOURCE_HOST_AI).size());
+        assertEquals(depth(41, 17), host.controller.getStereoDepth(HOST_AI));
+        assertEquals(java.util.Arrays.asList("50/0", "38/0"), sentTo(SOURCE_GAME));
+    }
+
+    @Test public void abandonDepthForARefusedModeRestoresTheActualScreenImmediately() {
+        stubStereoStrengths(null, depth(40, 17), 2.5f);
+        XrStreamPresenter.ControlActionListener listener = coordinator.controlActionListener();
+        coordinator.onConnectionStarted(true);
+        assertTrue(listener.onPendingDepthWidth(GAME, 474));
+        assertTrue(listener.onPendingDepthWidth(GAME, 0));
+        assertEquals(java.util.Arrays.asList("40/17", "40/13", "40/17"), sentTo(SOURCE_GAME));
+        com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(0);
+        assertFalse(listener.onPendingDepthWidth(GAME, 474));
+        listener.onPendingDepthWidth(GAME, 0);
+        advance(50);
+        assertEquals(4, sentTo(SOURCE_GAME).size());
+        assertEquals(depth(40, 17), host.controller.getStereoDepth(GAME));
+    }
+
+    @Test public void wideningTheQuadDuringASwitchTightensThePendingLimit() {
+        stubStereoStrengths(depth(40, 17), null, 2.5f);
+        XrStreamPresenter.ControlActionListener listener = coordinator.controlActionListener();
+        coordinator.onConnectionStarted(true);
+        assertTrue(listener.onPendingDepthWidth(HOST_AI, 474));
+        listener.onScreenWidthChanged(533);
+        advance(50);
+        assertEquals(java.util.Arrays.asList("40/17", "40/13", "40/11"), sentTo(SOURCE_HOST_AI));
+        listener.onScreenWidthChanged(356);
+        advance(50);
+        assertEquals(3, sentTo(SOURCE_HOST_AI).size());
+        assertTrue(listener.onPendingDepthWidth(HOST_AI, 0));
+        assertEquals(java.util.Arrays.asList("40/17", "40/13", "40/11", "40/17"), sentTo(SOURCE_HOST_AI));
+    }
+
     @Test public void anUnsupportedHostNeverReceivesADepth() {
         stubStereoStrengths(null, null, 2.5f);
 

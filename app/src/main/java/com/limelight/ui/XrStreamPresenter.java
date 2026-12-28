@@ -147,6 +147,11 @@ public class XrStreamPresenter {
         default void onScreenWidthChanged(int centimetres) {
         }
 
+        /** Prepare this mode's depth before its video request. Zero releases the temporary width. */
+        default boolean onPendingDepthWidth(PresentationMode mode, int centimetres) {
+            return true;
+        }
+
         default void onPresentationModeCommitted(PresentationMode mode) {
         }
 
@@ -281,6 +286,7 @@ public class XrStreamPresenter {
     private StreamQualityTuple acknowledgedLiveQuality;
     /** Presentation mode that owned the request; never infer it from mutable current mode at ACK. */
     private PresentationMode pendingLiveQualityMode;
+    private boolean pendingDepthPrepared;
     /**
      * Last encoder bitrate acknowledged by Apollo after its audio/FEC deductions. This is
      * diagnostic state only: {@link PreferenceConfiguration#bitrate} and persisted XR quality
@@ -1113,18 +1119,25 @@ public class XrStreamPresenter {
 
     /** Reads how wide the picture stands in front of the viewer, which limits a mode's depth. */
     private void publishScreenWidth() {
+        setScreenWidth(measureScreenWidth(0f));
+    }
+
+    /** Measure the current quad, or its width at the requested aspect and the same height. */
+    private float measureScreenWidth(float targetAspect) {
         if (!surfaceEntityUsable()) {
-            return;
+            return 0f;
         }
         try {
             SurfaceEntity.Shape shape = surfaceEntity.getShape();
             if (shape instanceof SurfaceEntity.Shape.Quad) {
-                setScreenWidth(((SurfaceEntity.Shape.Quad) shape).getExtents().getWidth()
-                        * surfaceEntity.getNonUniformScale(Space.REAL_WORLD).getX());
+                FloatSize2d size = ((SurfaceEntity.Shape.Quad) shape).getExtents();
+                float width = targetAspect > 0f ? size.getHeight() * targetAspect : size.getWidth();
+                return width * surfaceEntity.getNonUniformScale(Space.REAL_WORLD).getX();
             }
         } catch (Throwable error) {
             LimeLog.warning("XR: the width of the screen is unknown: " + error);
         }
+        return 0f;
     }
 
     private void setScreenWidth(float metres) {
@@ -2106,6 +2119,23 @@ public class XrStreamPresenter {
             LimeLog.severe("XR: refusing invalid live video-mode geometry "
                     + logicalWidth + "x" + logicalHeight + " for " + requestMode);
             return 0;
+        }
+        // The first frame can already have the new aspect before its decoder callback.
+        // Fit only the target mode here. Leave the displayed quad and preferences alone.
+        if (StereoDepth.appliesTo(requestMode) && pendingLiveQualityMode == requestMode) {
+            int width = StereoDepth.screenCentimetres(measureScreenWidth(
+                    (float) logicalWidth / logicalHeight));
+            if (width != 0 && width != screenWidthCentimetres) {
+                // The same host mode can still be producing frames for the wider, old quad.
+                // Release its stricter fit only after the new presentation is confirmed.
+                if (currentPresenterMode == requestMode) {
+                    width = Math.max(width, screenWidthCentimetres);
+                }
+                pendingDepthPrepared = true;
+                if (!controlActionListener.onPendingDepthWidth(requestMode, width)) {
+                    return 0;
+                }
+            }
         }
         pendingDesiredWireMode = desiredWireMode;
         pendingRequestedSourceWidth = wireDimensions[0];
@@ -3380,6 +3410,10 @@ public class XrStreamPresenter {
             ((com.limelight.Game) activity).updateDecoderSurfaceFrameRateCeiling(
                     panelRefreshRateState.getUserCeilingHz());
         }
+        if (pendingDepthPrepared) {
+            // A resize can happen after the ACK applied the shape but before the decoder proved it.
+            publishScreenWidth();
+        }
         clearLiveQualityChange();
         if (shouldPersistLiveQualityRequest(origin) && durableApplied != null) {
             // Only an explicit user transaction enters the durable settings path. Panel/thermal
@@ -3532,6 +3566,11 @@ public class XrStreamPresenter {
      * is still running, so they are left to the caller.
      */
     private void resetPendingVideoModeRequest() {
+        // On success the displayed width has been published. On failure it is still the old one.
+        if (pendingDepthPrepared) {
+            pendingDepthPrepared = false;
+            controlActionListener.onPendingDepthWidth(pendingLiveQualityMode, 0);
+        }
         if (focusSupported) liveQualityHandler.post(this::syncFocus);
         liveQualityChangeInProgress = false;
         liveQualityConfirmations.clear();
@@ -3556,6 +3595,7 @@ public class XrStreamPresenter {
      * connection. It does not cancel an armed packed-swap completion.
      */
     private void resetVideoModeStateForTeardown() {
+        pendingDepthPrepared = false;
         liveQualityChangeInProgress = false;
         liveQualityConfirmations.clear();
         pendingVideoModeRequestId = -1;

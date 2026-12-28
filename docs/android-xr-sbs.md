@@ -226,7 +226,15 @@ common: the web page neither shows nor changes the headset's depth.
   entry into the mode, never by a timer.
 - What is sent is what the headset's screen allows. A wider screen only shows less of the far end,
   and a smaller one brings it back, because the saved value stays. A mode without a saved value
-  goes along with the default of the screen's width.
+  goes along with the default of the screen's width. Default removes any saved pair, even when
+  the limits at the current width make it look identical to the default.
+- Before a live request that changes the picture width, the client fits the target mode's depth
+  to the expected quad width. On a supporting host this update precedes the video request on
+  the reliable stream, even during a drag. If it cannot be queued, the video request stops.
+  A change within the active mode keeps the wider of the old and requested widths through
+  the ACK. Any further widening tightens the limit. The first confirmed frame reconciles
+  the depth with the measured width. A refusal restores the active width.
+  Neither step changes the saved pair.
 
 **3D strength** is the pad of Client AI 3D, whose value the headset applies itself, on every host
 ([Depth Coordinate V2](#adaptive-client-sbs-depth-coordinate-v2)). Moving right increases depth

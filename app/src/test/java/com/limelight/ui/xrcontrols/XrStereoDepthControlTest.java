@@ -361,6 +361,26 @@ public class XrStereoDepthControlTest {
     }
 
     @Test
+    public void defaultClearsAnOverrideEvenIfResizingMadeItLookLikeTheDefault() {
+        StereoDepth saved = new StereoDepth(40, 0);
+        control.setDepth(saved, 356);
+        control.setDepth(saved, 445);
+        assertEquals("40/0", shown());
+        TextView reset = text(activity.getString(R.string.xr_depth_default));
+        assertTrue(reset.isEnabled());
+        accepts = false;
+        reset.performClick();
+        assertTrue(reset.isEnabled());
+        accepts = true;
+        reset.performClick();
+        assertEquals(java.util.Arrays.asList("default", "default"), chosen);
+        assertFalse(reset.isEnabled());
+        assertEquals("40/0", shown());
+        control.setDepth(null, 356);
+        assertEquals("50/0", shown());
+    }
+
+    @Test
     public void aWiderScreenShowsLessAndTheDefaultGoesAlong() {
         control.setDepth(null, 712);
         assertEquals("25/0", shown());

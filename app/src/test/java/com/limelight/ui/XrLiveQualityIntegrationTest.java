@@ -19,7 +19,10 @@ import android.os.Looper;
 import android.view.Surface;
 import android.widget.TextView;
 
+import androidx.xr.runtime.math.FloatSize2d;
+import androidx.xr.runtime.math.Vector3;
 import androidx.xr.scenecore.PanelEntity;
+import androidx.xr.scenecore.Space;
 import androidx.xr.scenecore.SurfaceEntity;
 
 import com.limelight.Game;
@@ -286,6 +289,99 @@ public final class XrLiveQualityIntegrationTest {
         assertEquals("1920x1080", persisted.get(0).resolution);
         assertEquals(90, panelState().getUserCeilingHz());
         assertEquals(0, resyncs);
+    }
+
+    @Test
+    public void targetDepthStaysInForceUntilTheNewQuadIsMeasured() throws Exception {
+        SurfaceEntity entity = ReflectionHelpers.getField(presenter, "surfaceEntity");
+        when(entity.getShape()).thenReturn(new SurfaceEntity.Shape.Quad(
+                new FloatSize2d(16f / 9f, 1f)));
+        when(entity.getNonUniformScale(Space.REAL_WORLD)).thenReturn(new Vector3(3f, 2f, 2f));
+        List<String> events = new ArrayList<>();
+        presenter.setControlActionListener(new XrStreamPresenter.ControlActionListener() {
+            @Override public boolean onPendingDepthWidth(PresentationMode mode, int centimetres) {
+                assertEquals(PresentationMode.HOST_SBS_AI, mode);
+                events.add("pending " + centimetres);
+                return true;
+            }
+
+            @Override public void onScreenWidthChanged(int centimetres) {
+                events.add("measured " + centimetres);
+            }
+        });
+        events.clear(); // The listener received the initial width when it was installed.
+        selectMode(PresentationMode.HOST_SBS_AI);
+        ack(MoonBridge.SBS_MODE_AI, 11, 1920, 1080, 3840, 1080, 9000);
+        assertEquals(java.util.Arrays.asList("pending 533", "measured 533"), events);
+        // The user resized the surface while waiting for the decoder.
+        when(entity.getNonUniformScale(Space.REAL_WORLD)).thenReturn(new Vector3(2.5f, 2f, 2f));
+        frame(3840, 1080);
+        assertEquals(java.util.Arrays.asList(
+                "pending 533", "measured 533", "measured 444", "pending 0"), events);
+        assertFalse(presenter.isStreamQualityTransactionBusy());
+    }
+
+    @Test
+    public void aFailedHostEntryReleasesTheTargetDepthWidthWithoutPublishingIt() throws Exception {
+        SurfaceEntity entity = ReflectionHelpers.getField(presenter, "surfaceEntity");
+        when(entity.getShape()).thenReturn(new SurfaceEntity.Shape.Quad(
+                new FloatSize2d(16f / 9f, 1f)));
+        when(entity.getNonUniformScale(Space.REAL_WORLD)).thenReturn(new Vector3(3f, 2f, 2f));
+        List<Integer> widths = new ArrayList<>();
+        presenter.setControlActionListener(new XrStreamPresenter.ControlActionListener() {
+            @Override public boolean onPendingDepthWidth(PresentationMode mode, int centimetres) {
+                assertEquals(PresentationMode.HOST_SBS_AI, mode);
+                assertEquals(centimetres == 0 ? 1 : 0, ShadowMoonBridge.getSetVideoModeV2CallCount());
+                widths.add(centimetres);
+                return true;
+            }
+        });
+        ShadowMoonBridge.setVideoModeV2Result(0);
+        selectMode(PresentationMode.HOST_SBS_AI);
+        assertEquals(java.util.Arrays.asList(533, 0), widths);
+        assertEquals((Integer) 356, ReflectionHelpers.getField(presenter, "screenWidthCentimetres"));
+        assertFalse(presenter.isStreamQualityTransactionBusy());
+    }
+
+    @Test
+    public void shrinkingTheActiveHostQuadKeepsTheWiderLimitUntilItIsReplaced() {
+        ReflectionHelpers.setField(presenter, "currentPresenterMode", PresentationMode.HOST_SBS_AI);
+        ReflectionHelpers.setField(presenter, "screenWidthCentimetres", 474);
+        SurfaceEntity entity = ReflectionHelpers.getField(presenter, "surfaceEntity");
+        when(entity.getShape()).thenReturn(new SurfaceEntity.Shape.Quad(
+                new FloatSize2d(2.37f, 1f)));
+        when(entity.getNonUniformScale(Space.REAL_WORLD)).thenReturn(new Vector3(2f, 2f, 2f));
+        List<Integer> widths = new ArrayList<>();
+        presenter.setControlActionListener(new XrStreamPresenter.ControlActionListener() {
+            @Override public boolean onPendingDepthWidth(PresentationMode mode, int centimetres) {
+                widths.add(centimetres);
+                return true;
+            }
+        });
+        ShadowMoonBridge.setVideoModeV2Result(0);
+        assertFalse(presenter.applyLiveStreamQuality(
+                new StreamQualityTuple("1280x720", "90", 100000)));
+        assertEquals(java.util.Arrays.asList(474, 0), widths);
+        assertFalse(presenter.isStreamQualityTransactionBusy());
+    }
+
+    @Test
+    public void failedDepthPreparationNeverQueuesAVideoRequest() throws Exception {
+        SurfaceEntity entity = ReflectionHelpers.getField(presenter, "surfaceEntity");
+        when(entity.getShape()).thenReturn(new SurfaceEntity.Shape.Quad(
+                new FloatSize2d(16f / 9f, 1f)));
+        when(entity.getNonUniformScale(Space.REAL_WORLD)).thenReturn(new Vector3(3f, 2f, 2f));
+        List<Integer> widths = new ArrayList<>();
+        presenter.setControlActionListener(new XrStreamPresenter.ControlActionListener() {
+            @Override public boolean onPendingDepthWidth(PresentationMode mode, int centimetres) {
+                widths.add(centimetres);
+                return centimetres == 0;
+            }
+        });
+        selectMode(PresentationMode.HOST_SBS_AI);
+        assertEquals(java.util.Arrays.asList(533, 0), widths);
+        assertEquals(0, ShadowMoonBridge.getSetVideoModeV2CallCount());
+        assertFalse(presenter.isStreamQualityTransactionBusy());
     }
 
     @Test
