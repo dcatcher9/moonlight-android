@@ -646,7 +646,8 @@ final class XrModeOptionsPane {
         boolean enabled = model.isAdjustable(mode) && host.sessionControlsEnabled();
         if (stereoDepthControl != null) {
             stereoDepthControl.setVisibility(refused ? View.GONE : View.VISIBLE);
-            stereoDepthControl.setDepth(model.depthFor(mode), host.screenWidthCentimetres());
+            stereoDepthControl.setDepth(model.depthFor(mode), host.screenWidthCentimetres(),
+                    model.hostTotal);
             stereoDepthControl.setEnabled(enabled);
         } else {
             depthPad.setPosition(model.clientStrength, model.clientZero);

@@ -217,6 +217,11 @@ common: the web page neither shows nor changes the headset's depth.
 - The host must announce the exact SDP attribute `x-ss-video.hostSbsDepthLayoutVersion:1`; the
   client sends no SDP attribute and no launch field for it. On any other host the card holds one
   sentence instead of the control, and nothing is sent.
+- `x-ss-video.hostSbsDepthTotalMax` says how far both ends go together on this host, in tenths of
+  a percent. A host drops a message beyond its own range without an answer, and one that does not
+  announce the number ends at 8.0. So the connection has one limit,
+  `MoonBridge.getHostSbsDepthTotal`: the numbers, the drawing, the sentence under them and what is
+  sent all end there. The saved value stays, and a host that goes farther shows all of it again.
 - The reliable encrypted control message `0x300E` goes from the client to the host only and is
   exactly six little-endian bytes: `{u8 version=4, u8 mode, u16 front, u16 behind}`, mode 0 for Host
   AI 3D and 1 for Game 3D, the two ends in tenths of a percent. The host does not answer. When the

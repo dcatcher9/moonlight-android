@@ -1092,7 +1092,7 @@ public class XrStreamPresenter {
         dockController.updateDockVisibilityPolicy();
     }
 
-    /** Publishes the saved strengths and whether this host takes the two it applies. */
+    /** Publishes the saved strengths and how far this host takes the two it applies. */
     public void setStereoStrengthModel(StereoStrengthModel model) {
         stereoStrengthModel = java.util.Objects.requireNonNull(model, "model");
         modeOptionsPane.updateStereoStrengthView();

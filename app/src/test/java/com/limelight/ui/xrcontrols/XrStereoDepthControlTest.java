@@ -41,8 +41,8 @@ import java.util.List;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class XrStereoDepthControlTest {
     private static final int WIDTH_DP = 2476;
-    /** Units the floor falls for one percent. */
-    private static final float FALL = 192f / StereoDepth.TOTAL;
+    /** A host that goes as far as this app. */
+    private static final int HOST = StereoDepth.TOTAL;
 
     private ActivityController<Activity> controller;
     private Activity activity;
@@ -102,7 +102,7 @@ public class XrStereoDepthControlTest {
     /** Where {@code (unitX, unitY)} of a thing standing at {@code percent} is in the drawing's view. */
     private float[] thing(float percent, float unitX, float unitY) {
         float x = number("origin") + percent * number("scale") + 1.04f * unitX;
-        float y = 198f + percent * FALL - 122f - .38f * unitX + 1.22f * unitY;
+        float y = 198f + percent * number("fall") - 122f - .38f * unitX + 1.22f * unitY;
         return new float[] {number("cornerX") + x * number("unit"), number("cornerY") + y * number("unit")};
     }
 
@@ -116,7 +116,7 @@ public class XrStereoDepthControlTest {
 
     private float[] grip(End end) {
         float x = number(end == End.FRONT ? "gripFront" : "gripBehind");
-        float y = 198f + (x + 9f - number("origin")) / number("scale") * FALL + 17f;
+        float y = 198f + (x + 9f - number("origin")) / number("scale") * number("fall") + 17f;
         return new float[] {number("cornerX") + x * number("unit"), number("cornerY") + y * number("unit")};
     }
 
@@ -146,7 +146,7 @@ public class XrStereoDepthControlTest {
     }
 
     private void show(int front, int behind) {
-        control.setDepth(new StereoDepth(front, behind), 356);
+        control.setDepth(new StereoDepth(front, behind), 356, HOST);
         draw();
     }
 
@@ -189,7 +189,7 @@ public class XrStereoDepthControlTest {
     @Test
     public void theThingsStandWhereTheNumbersSay() {
         for (int[] depth : new int[][] {{50, 0}, {0, 0}, {120, 0}, {40, 17}, {103, 17}}) {
-            control.setDepth(new StereoDepth(depth[0], depth[1]), 356);
+            control.setDepth(new StereoDepth(depth[0], depth[1]), 356, HOST);
             Bitmap picture = draw();
             float[] chest = person();
             // At 0 the person is seen through the screen's glass, which tints it.
@@ -375,8 +375,8 @@ public class XrStereoDepthControlTest {
     @Test
     public void defaultClearsAnOverrideEvenIfResizingMadeItLookLikeTheDefault() {
         StereoDepth saved = new StereoDepth(40, 0);
-        control.setDepth(saved, 356);
-        control.setDepth(saved, 445);
+        control.setDepth(saved, 356, HOST);
+        control.setDepth(saved, 445, HOST);
         assertEquals("40/0", shown());
         TextView reset = text(activity.getString(R.string.xr_depth_default));
         assertTrue(reset.isEnabled());
@@ -388,15 +388,15 @@ public class XrStereoDepthControlTest {
         assertEquals(java.util.Arrays.asList("default", "default"), chosen);
         assertFalse(reset.isEnabled());
         assertEquals("40/0", shown());
-        control.setDepth(null, 356);
+        control.setDepth(null, 356, HOST);
         assertEquals("50/0", shown());
     }
 
     @Test
     public void aWiderScreenShowsLessAndTheDefaultGoesAlong() {
-        control.setDepth(null, 712);
+        control.setDepth(null, 712, HOST);
         assertEquals("25/0", shown());
-        control.setDepth(new StereoDepth(40, 17), 712);
+        control.setDepth(new StereoDepth(40, 17), 712, HOST);
         assertEquals("40/8", shown());
         assertTrue(chosen.isEmpty());
         // What is chosen there is what is shown there.
@@ -404,8 +404,41 @@ public class XrStereoDepthControlTest {
         assertEquals(Collections.singletonList("39/8"), chosen);
         text(activity.getString(R.string.xr_depth_default)).performClick();
         assertEquals("25/0", shown());
-        control.setDepth(null, 356);
+        control.setDepth(null, 356, HOST);
         assertEquals("50/0", shown());
+    }
+
+    @Test
+    public void anOlderHostEndsTheRailEarlierAndTheSavedNumberComesBack() {
+        StereoDepth saved = new StereoDepth(120, 0);
+        control.setDepth(saved, 356, HOST);
+        draw().recycle();
+        float end = number("gripFront");
+        control.setDepth(saved, 356, 80);
+        draw().recycle();
+        assertEquals("80/0", shown());
+        text("8.0 %");
+        text(activity.getString(R.string.xr_depth_note_most, 8));
+        assertFalse(button(R.string.xr_depth_more, R.string.xr_depth_front).isEnabled());
+        // The rail still fills the drawing, and pulling past its end leaves the saved number alone.
+        assertEquals(end, number("gripFront"), 5f);
+        drag(person(), 16f + 2f * dpPerPercent());
+        assertEquals("80/0", shown());
+        assertTrue(chosen.isEmpty());
+
+        control.setDepth(saved, 356, HOST);
+        draw().recycle();
+        assertEquals("120/0", shown());
+        text(activity.getString(R.string.xr_depth_note_most, 12));
+        assertTrue(chosen.isEmpty());
+
+        // What the viewer moves on the older host is chosen as it is shown there.
+        control.setDepth(saved, 356, 80);
+        button(R.string.xr_depth_less, R.string.xr_depth_front).performClick();
+        button(R.string.xr_depth_more, R.string.xr_depth_behind).performClick();
+        button(R.string.xr_depth_more, R.string.xr_depth_behind).performClick();
+        assertEquals(Arrays.asList("79/0", "79/1", "78/2"), chosen);
+        text(activity.getString(R.string.xr_depth_note_gives_way, 8));
     }
 
     @Test

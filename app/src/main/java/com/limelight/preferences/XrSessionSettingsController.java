@@ -686,12 +686,11 @@ public final class XrSessionSettingsController {
         return false;
     }
 
-    /** Every mode's strength for the options pane; the caller supplies the host capability. */
-    public StereoStrengthModel getStereoStrengthModel(
-            StereoStrengthModel.HostSupport hostSupport) {
+    /** Every mode's strength for the options pane; the caller supplies how far the host goes. */
+    public StereoStrengthModel getStereoStrengthModel(int hostTotal) {
         return new StereoStrengthModel(getStereoDepth(PresentationMode.HOST_SBS_AI),
                 getStereoDepth(PresentationMode.GAME_3D), stereoStrength, zeroAdjustment,
-                hostSupport);
+                hostTotal);
     }
 
     /** The viewer's depth for Host AI 3D or Game 3D, or null for the default. */

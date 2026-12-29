@@ -82,8 +82,8 @@ final class XrSettingsApplyCoordinator {
     /** One sender for each mode whose depth the host applies; the host keeps them apart. */
     private final EnumMap<PresentationMode, StereoDepthSender> hostSbsDepth =
             new EnumMap<>(PresentationMode.class);
-    private StereoStrengthModel.HostSupport hostSbsDepthSupport =
-            StereoStrengthModel.HostSupport.UNKNOWN;
+    /** How far the connected host takes them ({@link StereoStrengthModel#hostTotal}). */
+    private int hostDepthTotal = StereoStrengthModel.HOST_UNKNOWN;
     /** How wide the picture stands in front of the viewer; it limits what a depth gives. */
     private int screenWidthCentimetres = StereoDepth.REFERENCE_WIDTH_CENTIMETRES;
     // Only the requested host mode uses the future quad. The UI still shows the current one.
@@ -342,29 +342,30 @@ final class XrSettingsApplyCoordinator {
 
     /**
      * The control stream is up. A host that takes the depth message receives the saved Host
-     * AI 3D and Game 3D values now, so whichever of those modes starts or is entered on this
-     * connection already has its value.
+     * AI 3D and Game 3D values now, as far as {@code hostTotal} goes, so whichever of those modes
+     * starts or is entered on this connection already has its value.
      */
-    void onConnectionStarted(boolean supported) {
+    void onConnectionStarted(int hostTotal) {
         XrSessionSettingsController controller = host.settingsController();
-        hostSbsDepthSupport = supported ? StereoStrengthModel.HostSupport.SUPPORTED
-                : StereoStrengthModel.HostSupport.UNSUPPORTED;
+        hostDepthTotal = hostTotal;
         hostSbsDepth.forEach((mode, sender) -> sender.onConnectionStarted(
-                supported && controller != null, depthOnScreen(controller, mode)));
+                hostTotal > 0 && controller != null, depthOnScreen(controller, mode)));
     }
 
     /**
-     * Whether the connected host takes the Host AI 3D and Game 3D depths; unknown between
-     * connections, so a reconnect does not report a capable host as lacking it.
+     * How far both ends of a Host AI 3D or Game 3D depth go together on the connected host; unknown
+     * between connections, so a reconnect does not report a capable host as lacking it. It limits
+     * what is shown and sent, never what is saved.
      */
-    StereoStrengthModel.HostSupport hostSbsDepthSupport() {
-        return hostSbsDepthSupport;
+    int hostDepthTotal() {
+        return hostDepthTotal;
     }
 
-    /** What the viewer's screen allows of the depth saved for {@code mode}. */
+    /** What the viewer's screen and the connected host allow of the depth saved for {@code mode}. */
     private StereoDepth depthOnScreen(XrSessionSettingsController controller, PresentationMode mode) {
         return StereoDepth.onScreen(controller != null ? controller.getStereoDepth(mode) : null,
-                mode == pendingDepthMode ? pendingDepthWidth : screenWidthCentimetres);
+                mode == pendingDepthMode ? pendingDepthWidth : screenWidthCentimetres,
+                hostDepthTotal);
     }
 
     private void queueStereoStrengthSave(PresentationMode mode) {
@@ -391,7 +392,7 @@ final class XrSettingsApplyCoordinator {
         pendingDepthWidth = 0;
         // The handler's callbacks may be cleared with the connection, so save the strength now.
         saveQueuedStereoStrengths();
-        hostSbsDepthSupport = StereoStrengthModel.HostSupport.UNKNOWN;
+        hostDepthTotal = StereoStrengthModel.HOST_UNKNOWN;
         for (StereoDepthSender sender : hostSbsDepth.values()) {
             sender.onConnectionStopped();
         }

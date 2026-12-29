@@ -30,8 +30,9 @@ public final class StereoDepth {
     }
 
     /**
-     * In front alone, and both ends together. On a screen of the reference width the nearest things
-     * then stand at an eighth of its distance; closer than that no eyes follow.
+     * In front alone, and both ends together, as far as a depth is saved. On a screen of the
+     * reference width the nearest things then stand at an eighth of its distance; closer than that
+     * no eyes follow. A connected host may end before it ({@link Limits#total}).
      */
     public static final int TOTAL = 120;
     public static final int BEHIND_MAXIMUM = 31;
@@ -79,10 +80,13 @@ public final class StereoDepth {
                 : Math.round(50f * REFERENCE_WIDTH_CENTIMETRES / widthCentimetres), 0);
     }
 
-    /** What a screen shows of the viewer's depth; without one, null, it shows its default. */
-    public static StereoDepth onScreen(StereoDepth depth, int widthCentimetres) {
+    /**
+     * What a screen shows of the viewer's depth through a host that goes as far as
+     * {@link StereoStrengthModel#hostTotal}; without a depth, null, it shows its default.
+     */
+    public static StereoDepth onScreen(StereoDepth depth, int widthCentimetres, int hostTotal) {
         return depth == null ? initialFor(widthCentimetres)
-                : fit(depth, End.FRONT, new Limits(widthCentimetres));
+                : fit(depth, End.FRONT, new Limits(widthCentimetres, hostTotal));
     }
 
     /** A width in the range these rules know, from 20 cm to 30 m; 0 where it is none. */
@@ -91,24 +95,28 @@ public final class StereoDepth {
                 ? Math.max(20, Math.min(3000, Math.round(metres * 100f))) : 0;
     }
 
-    /** What a screen of one width allows. */
+    /** What a screen of one width and the connected host allow. */
     public static final class Limits {
+        /** In front alone, and both ends together. */
+        public final int total;
         /** The furthest place behind the screen. */
         public final int behind;
         /** From this many percent in front on, a picture is strong; NaN on a small screen. */
         public final float strongPercent;
 
-        public Limits(int widthCentimetres) {
+        public Limits(int widthCentimetres, int hostTotal) {
+            // Without a connection nothing is sent, and the saved numbers are shown as they are.
+            total = hostTotal > 0 ? hostTotal : TOTAL;
             // A far end further apart than the viewer's eyes, 6.3 cm, would turn them outwards.
             behind = Math.min(BEHIND_MAXIMUM, 6300 / widthCentimetres);
             float strong = 6f * REFERENCE_WIDTH_CENTIMETRES / widthCentimetres;
-            float most = TOTAL / 10f;
+            float most = total / 10f;
             strongPercent = strong < most - 0.05f
                     ? Math.max(1f, Math.min(most - 0.1f, strong)) : Float.NaN;
         }
 
         public int most(End end) {
-            return end == End.FRONT ? TOTAL : behind;
+            return end == End.FRONT ? total : behind;
         }
 
         boolean isStrong(float frontPercent) {
@@ -117,20 +125,20 @@ public final class StereoDepth {
     }
 
     /**
-     * The numbers a wish gives on this screen. The end moved last is never stuck: where both
+     * The numbers a wish gives within these limits. The end moved last is never stuck: where both
      * together would pass the limit, the other one gives way.
      */
     public static StereoDepth fit(StereoDepth wish, End moved, Limits limits) {
         int place = clamp(wish.get(moved), limits.most(moved));
         End other = moved.other();
-        int rest = clamp(Math.min(wish.get(other), TOTAL - place), limits.most(other));
+        int rest = clamp(Math.min(wish.get(other), limits.total - place), limits.most(other));
         return new StereoDepth(place, place).with(other, rest);
     }
 
     public static Note noteOf(StereoDepth wish, End moved, Limits limits) {
         StereoDepth shown = fit(wish, moved, limits);
         End other = moved.other();
-        if (shown.front + shown.behind >= TOTAL) {
+        if (shown.front + shown.behind >= limits.total) {
             return Math.min(wish.get(other), limits.most(other)) > shown.get(other)
                     ? Note.GIVES_WAY : Note.MOST;
         }

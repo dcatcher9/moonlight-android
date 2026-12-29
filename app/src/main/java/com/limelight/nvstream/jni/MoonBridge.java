@@ -426,12 +426,13 @@ public class MoonBridge {
     public static native int sendStreamGamma(int mode, int requestId);
 
     /**
-     * True once the host's SDP advertised that it takes the 3D depth of this client's screen, on an
-     * encrypted control stream. {@link #sendHostSbsDepth} (reliable 0x300E) is not acknowledged; it
-     * returns a positive value when queued, and zero or a negative one for an unsupported host or a
-     * refused value.
+     * How far both ends of the 3D depth of this client's screen go together on this connection, in
+     * tenths of a percent; 0 when the host's SDP does not advertise that it takes the depth, or
+     * without an encrypted control stream. {@link #sendHostSbsDepth} (reliable 0x300E) is not
+     * acknowledged; it returns a positive value when queued, and zero or a negative one for an
+     * unsupported host or a refused value.
      */
-    public static native boolean isHostSbsDepthSupported();
+    public static native int getHostSbsDepthTotal();
     /** Sources of {@link #sendHostSbsDepth}: whose depth the two numbers are. */
     public static final int HOST_SBS_DEPTH_SOURCE_HOST_AI = 0;
     public static final int HOST_SBS_DEPTH_SOURCE_GAME = 1;

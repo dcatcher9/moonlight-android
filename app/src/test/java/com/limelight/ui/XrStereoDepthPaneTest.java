@@ -7,9 +7,6 @@ import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
-import static com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.SUPPORTED;
-import static com.limelight.ui.xrcontrols.StereoStrengthModel.HostSupport.UNSUPPORTED;
-
 import android.app.Activity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -45,6 +42,10 @@ import java.util.List;
         com.limelight.shadows.ShadowGameManager.class,
 })
 public final class XrStereoDepthPaneTest {
+    /** How far the connected host goes: as far as this app, and not at all. */
+    private static final int SUPPORTED = StereoDepth.TOTAL;
+    private static final int UNSUPPORTED = StereoStrengthModel.HOST_TAKES_NONE;
+
     private ActivityController<Activity> controller;
     private Activity activity;
     private XrStreamPresenter presenter;
@@ -107,9 +108,8 @@ public final class XrStereoDepthPaneTest {
         return ReflectionHelpers.getField(pane, "depthPad");
     }
 
-    private void publish(StereoDepth host, StereoDepth game, float client,
-                         StereoStrengthModel.HostSupport support) {
-        presenter.setStereoStrengthModel(new StereoStrengthModel(host, game, client, 0f, support));
+    private void publish(StereoDepth host, StereoDepth game, float client, int hostTotal) {
+        presenter.setStereoStrengthModel(new StereoStrengthModel(host, game, client, 0f, hostTotal));
     }
 
     private View frontMore() {
@@ -224,6 +224,23 @@ public final class XrStereoDepthPaneTest {
         assertTrue(control.isEnabled());
         assertTrue(texts(paneHost).contains("6.1 %"));
         assertTrue(shows(R.string.xr_depth_hint));
+    }
+
+    @Test
+    public void theOpenPaneShowsWhatTheHostOfEachConnectionTakes() {
+        StereoDepth saved = new StereoDepth(120, 0);
+        open(PresentationMode.HOST_SBS_AI);
+        for (int hostTotal : new int[] {80, SUPPORTED, 80}) {
+            publish(saved, new StereoDepth(81, 0), 2f, StereoStrengthModel.HOST_UNKNOWN);
+            assertFalse(depthControl().isEnabled());
+            publish(saved, new StereoDepth(81, 0), 2f, hostTotal);
+            assertTrue(depthControl().isEnabled());
+            assertTrue(texts(paneHost).contains(hostTotal == 80 ? "8.0 %" : "12.0 %"));
+            open(PresentationMode.GAME_3D);
+            assertTrue(texts(paneHost).contains(hostTotal == 80 ? "8.0 %" : "8.1 %"));
+            open(PresentationMode.HOST_SBS_AI);
+        }
+        assertTrue(selections.isEmpty());
     }
 
     @Test

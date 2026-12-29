@@ -83,6 +83,9 @@ public final class XrSettingsApplyCoordinatorTest {
     private static final int SOURCE_GAME =
             com.limelight.nvstream.jni.MoonBridge.HOST_SBS_DEPTH_SOURCE_GAME;
 
+    /** How far a host goes that goes as far as this app. */
+    private static final int HOST_TOTAL = StereoDepth.TOTAL;
+
     private static StereoDepth depth(int front, int behind) {
         return new StereoDepth(front, behind);
     }
@@ -125,12 +128,12 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void connectionStartSendsBothSavedHostValuesEachUnderItsOwnSource() {
         stubStereoStrengths(depth(63, 17), null, 2.5f);
 
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
 
         assertEquals(java.util.Collections.singletonList("63/17"), sentTo(SOURCE_HOST_AI));
         assertEquals(java.util.Collections.singletonList("50/0"), sentTo(SOURCE_GAME));
         assertEquals(2, sentCount());
-        assertEquals(StereoStrengthModel.HostSupport.SUPPORTED, coordinator.hostSbsDepthSupport());
+        assertEquals(HOST_TOTAL, coordinator.hostDepthTotal());
         // The Client AI 3D value never goes to the host.
         assertTrue(host.clientStrengths.isEmpty());
     }
@@ -138,7 +141,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void aWiderScreenSendsWhatItAllowsAndLeavesTheSavedValue() {
         stubStereoStrengths(depth(40, 17), null, 2.5f);
         coordinator.controlActionListener().onScreenWidthChanged(356);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         advance(1_000L);
 
         coordinator.controlActionListener().onScreenWidthChanged(712);
@@ -156,7 +159,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void depthForNewGeometryPrecedesTheRequestAndDoesNotChangeTheOtherMode() {
         stubStereoStrengths(depth(40, 17), null, 2.5f);
         XrStreamPresenter.ControlActionListener listener = coordinator.controlActionListener();
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         // A pending drag would normally wait for the 22 ms coalescing interval.
         listener.onStereoDepthSelected(HOST_AI, depth(41, 17));
         assertTrue(listener.onPendingDepthWidth(HOST_AI, 474));
@@ -174,7 +177,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void abandonDepthForARefusedModeRestoresTheActualScreenImmediately() {
         stubStereoStrengths(null, depth(40, 17), 2.5f);
         XrStreamPresenter.ControlActionListener listener = coordinator.controlActionListener();
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         assertTrue(listener.onPendingDepthWidth(GAME, 474));
         assertTrue(listener.onPendingDepthWidth(GAME, 0));
         assertEquals(java.util.Arrays.asList("40/17", "40/13", "40/17"), sentTo(SOURCE_GAME));
@@ -189,7 +192,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void wideningTheQuadDuringASwitchTightensThePendingLimit() {
         stubStereoStrengths(depth(40, 17), null, 2.5f);
         XrStreamPresenter.ControlActionListener listener = coordinator.controlActionListener();
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         assertTrue(listener.onPendingDepthWidth(HOST_AI, 474));
         listener.onScreenWidthChanged(533);
         advance(50);
@@ -204,7 +207,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void anUnsupportedHostNeverReceivesADepth() {
         stubStereoStrengths(null, null, 2.5f);
 
-        coordinator.onConnectionStarted(false);
+        coordinator.onConnectionStarted(StereoStrengthModel.HOST_TAKES_NONE);
         assertTrue(coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(42, 0)));
         assertTrue(coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(42, 0)));
         coordinator.controlActionListener().onScreenWidthChanged(712);
@@ -213,7 +216,7 @@ public final class XrSettingsApplyCoordinatorTest {
         advance(5_000L);
 
         assertEquals(0, sentCount());
-        assertEquals(StereoStrengthModel.HostSupport.UNSUPPORTED, coordinator.hostSbsDepthSupport());
+        assertEquals(StereoStrengthModel.HOST_TAKES_NONE, coordinator.hostDepthTotal());
         // The values are still kept and saved, for a host that supports them later.
         verify(host.controller).commitStereoStrength(HOST_AI);
         verify(host.controller).commitStereoStrength(GAME);
@@ -221,7 +224,7 @@ public final class XrSettingsApplyCoordinatorTest {
 
     @Test public void movingOneControlSendsOnlyItsSourceAndCoalescesTheDrag() {
         stubStereoStrengths(null, null, 1.75f);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         advance(1_000L);
 
         for (int front = 51; front <= 60; front++) {
@@ -244,7 +247,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void enteringAModeResendsOnlyAValueTheHostDoesNotHold() {
         stubStereoStrengths(depth(40, 0), depth(30, 0), 1.75f);
         com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(0);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         assertEquals(2, sentCount());
 
         // Both first sends failed and nothing retries them on a timer.
@@ -271,7 +274,7 @@ public final class XrSettingsApplyCoordinatorTest {
     @Test public void modeEntrySendsTheDepthEvenWhileASettingsTransactionIsPending() {
         stubStereoStrengths(null, null, 1.75f);
         com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(0);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         advance(1_000L);
         com.limelight.shadows.ShadowMoonBridge.setHostSbsDepthResult(1);
         coordinator.liveQualityPending = true;
@@ -284,7 +287,7 @@ public final class XrSettingsApplyCoordinatorTest {
 
     @Test public void clientStrengthGoesToTheRendererAtOnceAndNeverToTheHost() {
         stubStereoStrengths(null, null, 1.75f);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         int afterStart = sentCount();
 
         assertTrue(coordinator.controlActionListener().onClientStereoStrengthSelected(2.0f, 0f));
@@ -307,7 +310,7 @@ public final class XrSettingsApplyCoordinatorTest {
 
     @Test public void anUnchangedOrInvalidSelectionDoesNothing() {
         stubStereoStrengths(depth(40, 0), null, 1.75f);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         int afterStart = sentCount();
 
         assertTrue(coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(40, 0)));
@@ -327,7 +330,7 @@ public final class XrSettingsApplyCoordinatorTest {
 
     @Test public void strengthIsSavedOnceAfterTheControlRestsAndNeverStagesAReconnect() {
         stubStereoStrengths(null, null, 1.75f);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
 
         coordinator.controlActionListener().onStereoDepthSelected(HOST_AI, depth(51, 0));
         advance(XrSettingsApplyCoordinator.STEREO_STRENGTH_SAVE_DELAY_MS - 1);
@@ -346,7 +349,7 @@ public final class XrSettingsApplyCoordinatorTest {
 
     @Test public void stoppingTheConnectionSavesAMovedStrengthAndStopsEverySend() {
         stubStereoStrengths(null, null, 1.75f);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(51, 0));
         coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(52, 0));
         int beforeStop = sentCount();
@@ -355,19 +358,40 @@ public final class XrSettingsApplyCoordinatorTest {
 
         verify(host.controller).commitStereoStrength(GAME);
         // Unknown again, so a reconnect does not call a capable host incapable.
-        assertEquals(StereoStrengthModel.HostSupport.UNKNOWN, coordinator.hostSbsDepthSupport());
+        assertEquals(StereoStrengthModel.HOST_UNKNOWN, coordinator.hostDepthTotal());
         coordinator.controlActionListener().onStereoDepthSelected(GAME, depth(53, 0));
         coordinator.controlActionListener().onPresentationModeCommitted(GAME);
         advance(5_000L);
         assertEquals(beforeStop, sentCount());
     }
 
+    @Test public void anOlderHostLimitsWhatIsSentToItAndNeverWhatIsSaved() {
+        stubStereoStrengths(depth(120, 0), depth(81, 0), 1.75f);
+        for (int hostTotal : new int[] {80, HOST_TOTAL, 80}) {
+            coordinator.onConnectionStarted(hostTotal);
+            // Neither a wider screen nor a change of geometry goes beyond the host either.
+            coordinator.controlActionListener().onScreenWidthChanged(712);
+            assertTrue(coordinator.controlActionListener().onPendingDepthWidth(GAME, 474));
+            assertTrue(coordinator.controlActionListener().onPendingDepthWidth(GAME, 0));
+            coordinator.controlActionListener().onPresentationModeCommitted(HOST_AI);
+            advance(5_000L);
+            coordinator.onConnectionStopping();
+        }
+
+        assertEquals(java.util.Arrays.asList("80/0", "120/0", "80/0"), sentTo(SOURCE_HOST_AI));
+        assertEquals(java.util.Arrays.asList("80/0", "81/0", "80/0"), sentTo(SOURCE_GAME));
+        assertEquals(depth(120, 0), host.controller.getStereoDepth(HOST_AI));
+        assertEquals(depth(81, 0), host.controller.getStereoDepth(GAME));
+        verify(host.controller, never()).setStereoDepth(any(), any());
+        verify(host.controller, never()).commitStereoStrength(any());
+    }
+
     @Test public void aNewConnectionSendsBothValuesAgain() {
         stubStereoStrengths(depth(40, 0), depth(30, 0), 1.75f);
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
         coordinator.onConnectionStopping();
 
-        coordinator.onConnectionStarted(true);
+        coordinator.onConnectionStarted(HOST_TOTAL);
 
         assertEquals(java.util.Arrays.asList("40/0", "40/0"), sentTo(SOURCE_HOST_AI));
         assertEquals(java.util.Arrays.asList("30/0", "30/0"), sentTo(SOURCE_GAME));

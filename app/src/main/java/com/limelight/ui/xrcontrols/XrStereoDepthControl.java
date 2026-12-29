@@ -40,10 +40,10 @@ public final class XrStereoDepthControl extends LinearLayout {
 
     private final Listener listener;
     private int widthCentimetres = StereoDepth.REFERENCE_WIDTH_CENTIMETRES;
-    private Limits limits = new Limits(widthCentimetres);
+    private Limits limits = new Limits(widthCentimetres, StereoStrengthModel.HOST_UNKNOWN);
     /** What the viewer set, or null for the default, which goes along with the screen. */
     private StereoDepth set;
-    /** What the screen allows of it. */
+    /** What the screen and the host allow of it. */
     private StereoDepth shown = initial();
     private Note reason = Note.HINT;
     private final SideView drawing;
@@ -100,15 +100,17 @@ public final class XrStereoDepthControl extends LinearLayout {
     }
 
     /**
-     * Shows {@code depth}, or the default where it is null, on a screen of this width without
-     * notifying the listener.
+     * Shows {@code depth}, or the default where it is null, on a screen of this width and as far
+     * as {@link StereoStrengthModel#hostTotal}, without notifying the listener.
      */
-    public void setDepth(StereoDepth depth, int widthCentimetres) {
-        if (widthCentimetres == this.widthCentimetres && Objects.equals(depth, set)) {
+    public void setDepth(StereoDepth depth, int widthCentimetres, int hostTotal) {
+        Limits next = new Limits(widthCentimetres, hostTotal);
+        if (widthCentimetres == this.widthCentimetres && next.total == limits.total
+                && Objects.equals(depth, set)) {
             return;
         }
         this.widthCentimetres = widthCentimetres;
-        limits = new Limits(widthCentimetres);
+        limits = next;
         set = depth;
         show(depth != null ? depth : initial(), End.FRONT);
     }
@@ -117,7 +119,7 @@ public final class XrStereoDepthControl extends LinearLayout {
         return StereoDepth.initialFor(widthCentimetres);
     }
 
-    /** Publishes what the screen allows of {@code wish}, whose end {@code moved} keeps its place. */
+    /** Publishes what the limits allow of {@code wish}, whose end {@code moved} keeps its place. */
     private void select(StereoDepth wish, End moved) {
         StereoDepth next = StereoDepth.fit(wish, moved, limits);
         if (!next.equals(shown)) {
@@ -154,9 +156,9 @@ public final class XrStereoDepthControl extends LinearLayout {
         switch (reason) {
             case STRONG: return getContext().getString(R.string.xr_depth_note_strong);
             case MOST: return getContext().getString(R.string.xr_depth_note_most,
-                    StereoDepth.TOTAL / 10);
+                    limits.total / 10);
             case GIVES_WAY: return getContext().getString(R.string.xr_depth_note_gives_way,
-                    StereoDepth.TOTAL / 10);
+                    limits.total / 10);
             case BEHIND_EYES: return getContext().getString(R.string.xr_depth_note_behind_eyes);
             case BEHIND_MAXIMUM: return getContext().getString(R.string.xr_depth_note_behind_maximum,
                     StereoDepth.label(StereoDepth.BEHIND_MAXIMUM));
@@ -275,8 +277,6 @@ public final class XrStereoDepthControl extends LinearLayout {
         private static final float RIGHT = 165f;
         private static final float HEIGHT = 274f;
         private static final float FLOOR = 198f;
-        /** How far the floor falls towards the viewer for one percent. */
-        private static final float FALL = 192f / StereoDepth.TOTAL;
         private static final float GRIPS_APART = 42f;
         private static final float GRIP_RADIUS = 19f;
 
@@ -300,8 +300,10 @@ public final class XrStereoDepthControl extends LinearLayout {
         private float cornerX;
         private float cornerY;
         private float width;
-        /** Units per percent, and the unit where the screen stands. */
+        /** Units per percent, how far the floor falls towards the viewer for one, and the unit
+         * where the screen stands. */
         private float scale;
+        private float fall;
         private float origin;
         private float gripBehind;
         private float gripFront;
@@ -337,7 +339,9 @@ public final class XrStereoDepthControl extends LinearLayout {
             cornerX = (getWidth() - width * unit) / 2f;
             cornerY = (getHeight() - HEIGHT * unit) / 2f;
             float back = Math.max(1.9f, limits.behind / 10f + 0.2f);
-            scale = (width - LEFT - RIGHT) / (back + StereoDepth.TOTAL / 10f + 0.15f);
+            // The rail fills the drawing, however far the host goes.
+            scale = (width - LEFT - RIGHT) / (back + limits.total / 10f + 0.15f);
+            fall = 192f / limits.total;
             origin = LEFT + back * scale;
             gripBehind = railX(-shown.behind / 10f);
             gripFront = railX(shown.front / 10f);
@@ -353,7 +357,7 @@ public final class XrStereoDepthControl extends LinearLayout {
         }
 
         private float y(float percent) {
-            return FLOOR + percent * FALL;
+            return FLOOR + percent * fall;
         }
 
         private float railX(float percent) {
@@ -374,7 +378,7 @@ public final class XrStereoDepthControl extends LinearLayout {
             arrange();
             float front = shown.front / 10f;
             float behind = shown.behind / 10f;
-            float total = StereoDepth.TOTAL / 10f;
+            float total = limits.total / 10f;
             canvas.save();
             canvas.translate(cornerX, cornerY);
             canvas.scale(unit, unit);

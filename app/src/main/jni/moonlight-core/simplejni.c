@@ -53,9 +53,9 @@ Java_com_limelight_nvstream_jni_MoonBridge_sendStreamGamma(JNIEnv *env, jclass c
     return LiSendStreamGamma((uint8_t)mode, (uint32_t)requestId);
 }
 
-JNIEXPORT jboolean JNICALL
-Java_com_limelight_nvstream_jni_MoonBridge_isHostSbsDepthSupported(JNIEnv *env, jclass clazz) {
-    return LiIsHostSbsDepthSupported() ? JNI_TRUE : JNI_FALSE;
+JNIEXPORT jint JNICALL
+Java_com_limelight_nvstream_jni_MoonBridge_getHostSbsDepthTotal(JNIEnv *env, jclass clazz) {
+    return (jint)LiGetHostSbsDepthTotal();
 }
 
 JNIEXPORT jint JNICALL

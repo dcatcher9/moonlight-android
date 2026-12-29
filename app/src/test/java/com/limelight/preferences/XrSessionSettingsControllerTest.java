@@ -2099,14 +2099,13 @@ public final class XrSessionSettingsControllerTest {
         assertTrue(store.startNewSession(pc, app, "new-host-session", 2L));
         XrSessionSettingsController fresh = controller();
 
-        StereoStrengthModel model = fresh.getStereoStrengthModel(
-                StereoStrengthModel.HostSupport.SUPPORTED);
+        StereoStrengthModel model = fresh.getStereoStrengthModel(StereoDepth.TOTAL);
         assertEquals(new StereoDepth(63, 17), model.depthFor(PresentationMode.HOST_SBS_AI));
         assertEquals(new StereoDepth(0, 0), model.depthFor(PresentationMode.GAME_3D));
         assertEquals(2.45f, model.clientStrength, 0.0f);
         assertEquals(.80f, model.clientZero, 0f);
         assertTrue(model.isAdjustable(PresentationMode.HOST_SBS_AI));
-        assertFalse(fresh.getStereoStrengthModel(StereoStrengthModel.HostSupport.UNSUPPORTED)
+        assertFalse(fresh.getStereoStrengthModel(StereoStrengthModel.HOST_TAKES_NONE)
                 .isAdjustable(PresentationMode.HOST_SBS_AI));
     }
 
@@ -2123,7 +2122,7 @@ public final class XrSessionSettingsControllerTest {
 
     @Test
     public void aSavedPairThatIsNoDepthGivesTheDefault() {
-        for (Object[] pair : new Object[][] {{90, 0}, {40, 40}, {40, "17"}}) {
+        for (Object[] pair : new Object[][] {{121, 0}, {40, 40}, {40, "17"}}) {
             assertTrue(store.edit(pc, app)
                     .setModeValue(PresentationMode.GAME_3D, StereoDepth.FRONT_KEY, pair[0], -1)
                     .setModeValue(PresentationMode.GAME_3D, StereoDepth.BEHIND_KEY, pair[1], -1)

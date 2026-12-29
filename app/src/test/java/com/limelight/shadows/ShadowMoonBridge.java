@@ -77,12 +77,12 @@ public class ShadowMoonBridge {
     private static int streamGammaCallCount;
     private static int lastStreamGammaMode;
     private static int lastStreamGammaRequestId;
-    private static boolean hostSbsDepthSupported;
+    private static int hostSbsDepthTotal;
     private static int hostSbsDepthResult = 1;
     /** Every depth request as {source, front, behind}, in call order. */
     private static final List<int[]> hostSbsDepthCalls = new ArrayList<>();
 
-    public static void setHostSbsDepthSupported(boolean supported) { hostSbsDepthSupported = supported; }
+    public static void setHostSbsDepthTotal(int total) { hostSbsDepthTotal = total; }
     public static void setHostSbsDepthResult(int result) { hostSbsDepthResult = result; }
     /** Depths requested for {@code source} as "front/behind", in call order. */
     public static List<String> getHostSbsDepthCalls(int source) {
@@ -188,7 +188,7 @@ public class ShadowMoonBridge {
     }
 
     @Implementation
-    public static boolean isHostSbsDepthSupported() { return hostSbsDepthSupported; }
+    public static int getHostSbsDepthTotal() { return hostSbsDepthTotal; }
 
     @Implementation
     public static int sendHostSbsDepth(int source, int front, int behind) {
@@ -222,7 +222,7 @@ public class ShadowMoonBridge {
         streamGammaCallCount = 0;
         lastStreamGammaMode = 0;
         lastStreamGammaRequestId = 0;
-        hostSbsDepthSupported = false;
+        hostSbsDepthTotal = 0;
         hostSbsDepthResult = 1;
         hostSbsDepthCalls.clear();
     }

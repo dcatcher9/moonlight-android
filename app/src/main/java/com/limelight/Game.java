@@ -535,7 +535,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 xrSessionSettingsController.hasPendingChanges(),
                 xrSessionSettingsController.autoChangesRequireReconnect());
         presenter.setStereoStrengthModel(xrSessionSettingsController.getStereoStrengthModel(
-                xrSettingsApply.hostSbsDepthSupport()));
+                xrSettingsApply.hostDepthTotal()));
         presenter.setSettingsRequestedPresentationMode(xrSettingsApply.forcedReconnect
                 ? xrSessionSettingsController.getSelectedMode() : null);
         presenter.setSettingsTransactionPending(xrSettingsApply.transactionPending());
@@ -3572,7 +3572,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
         final boolean negotiatedGameProviderV1 = refreshGameProviderV1Support();
         final boolean negotiatedStreamGamma = conn != null && conn.isStreamGammaV1Supported()
                 && MoonBridge.isStreamGammaSupported();
-        final boolean negotiatedHostSbsDepth = MoonBridge.isHostSbsDepthSupported();
+        final int hostDepthTotal = MoonBridge.getHostSbsDepthTotal();
         final boolean negotiatedFocus = negotiatedAtomicPresentationV2
                 && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_V1) != 0
                 && (MoonBridge.getHostFeatureFlags() & MoonBridge.LI_FF_FOCUS_STATUS_V2) != 0;
@@ -3602,7 +3602,7 @@ public class Game extends AppCompatActivity implements SurfaceHolder.Callback,
                 }
                 // Sends the saved Host AI 3D and Game 3D depths before either mode can be
                 // entered on this connection.
-                xrSettingsApply.onConnectionStarted(negotiatedHostSbsDepth);
+                xrSettingsApply.onConnectionStarted(hostDepthTotal);
                 if (xrSessionSettingsController != null) {
                     xrSessionSettingsController.setLiveVideoModeSupported(
                             negotiatedAtomicPresentationV2);
