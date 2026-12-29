@@ -94,7 +94,7 @@ public class StereoDepthTest {
         assertNull(StereoDepth.orNull(-1, -1));
         assertNull(StereoDepth.orNull(50, -1));
         assertNull(StereoDepth.orNull(0, 32));
-        assertNull(StereoDepth.orNull(50, 31));
+        assertNull(StereoDepth.orNull(90, 31));
     }
 
     @Test
@@ -103,9 +103,10 @@ public class StereoDepthTest {
         assertEquals(Note.HINT, StereoDepth.noteOf(depth(50, 0), End.FRONT, usual));
         assertEquals(Note.HINT, StereoDepth.noteOf(depth(60, 0), End.FRONT, usual));
         assertEquals(Note.STRONG, StereoDepth.noteOf(depth(61, 0), End.FRONT, usual));
-        assertEquals(Note.MOST, StereoDepth.noteOf(depth(80, 0), End.FRONT, usual));
-        assertEquals(Note.GIVES_WAY, StereoDepth.noteOf(depth(75, 10), End.FRONT, usual));
-        assertEquals(Note.MOST, StereoDepth.noteOf(depth(70, 10), End.FRONT, usual));
+        assertEquals(Note.STRONG, StereoDepth.noteOf(depth(119, 0), End.FRONT, usual));
+        assertEquals(Note.MOST, StereoDepth.noteOf(depth(120, 0), End.FRONT, usual));
+        assertEquals(Note.GIVES_WAY, StereoDepth.noteOf(depth(115, 10), End.FRONT, usual));
+        assertEquals(Note.MOST, StereoDepth.noteOf(depth(110, 10), End.FRONT, usual));
         assertEquals(Note.BEHIND_EYES, StereoDepth.noteOf(depth(50, 40), End.BEHIND, usual));
         assertEquals(Note.BEHIND_MAXIMUM, StereoDepth.noteOf(depth(40, 31), End.BEHIND, new Limits(60)));
     }

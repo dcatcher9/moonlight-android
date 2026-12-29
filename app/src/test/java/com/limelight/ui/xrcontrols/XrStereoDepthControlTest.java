@@ -41,6 +41,8 @@ import java.util.List;
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 public class XrStereoDepthControlTest {
     private static final int WIDTH_DP = 2476;
+    /** Units the floor falls for one percent. */
+    private static final float FALL = 192f / StereoDepth.TOTAL;
 
     private ActivityController<Activity> controller;
     private Activity activity;
@@ -100,7 +102,7 @@ public class XrStereoDepthControlTest {
     /** Where {@code (unitX, unitY)} of a thing standing at {@code percent} is in the drawing's view. */
     private float[] thing(float percent, float unitX, float unitY) {
         float x = number("origin") + percent * number("scale") + 1.04f * unitX;
-        float y = 198f + percent * 2.4f - 122f - .38f * unitX + 1.22f * unitY;
+        float y = 198f + percent * FALL - 122f - .38f * unitX + 1.22f * unitY;
         return new float[] {number("cornerX") + x * number("unit"), number("cornerY") + y * number("unit")};
     }
 
@@ -114,7 +116,7 @@ public class XrStereoDepthControlTest {
 
     private float[] grip(End end) {
         float x = number(end == End.FRONT ? "gripFront" : "gripBehind");
-        float y = 198f + (x + 9f - number("origin")) / number("scale") * 2.4f + 17f;
+        float y = 198f + (x + 9f - number("origin")) / number("scale") * FALL + 17f;
         return new float[] {number("cornerX") + x * number("unit"), number("cornerY") + y * number("unit")};
     }
 
@@ -186,7 +188,7 @@ public class XrStereoDepthControlTest {
 
     @Test
     public void theThingsStandWhereTheNumbersSay() {
-        for (int[] depth : new int[][] {{50, 0}, {0, 0}, {80, 0}, {40, 17}, {63, 17}}) {
+        for (int[] depth : new int[][] {{50, 0}, {0, 0}, {120, 0}, {40, 17}, {103, 17}}) {
             control.setDepth(new StereoDepth(depth[0], depth[1]), 356);
             Bitmap picture = draw();
             float[] chest = person();
@@ -200,6 +202,16 @@ public class XrStereoDepthControlTest {
             picture.recycle();
         }
         assertTrue(chosen.isEmpty());
+    }
+
+    @Test
+    public void theNumbersUnderTheRailAreNotCut() {
+        Bitmap picture = draw();
+        int lowest = drawing.getTop() + drawing.getHeight() - 1;
+        for (int x = 0; x < picture.getWidth(); x++) {
+            assertEquals("at " + x, picture.getPixel(0, lowest), picture.getPixel(x, lowest));
+        }
+        picture.recycle();
     }
 
     @Test
@@ -241,25 +253,25 @@ public class XrStereoDepthControlTest {
         touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + .5f * percent, at[1]);
         touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + percent, at[1]);
         // Beyond the end of the rail nothing more is chosen, and the way back starts at the hand.
-        touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + 4f * percent, at[1]);
-        touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + 5f * percent, at[1]);
+        touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + 8f * percent, at[1]);
+        touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + 9f * percent, at[1]);
         touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + 2f * percent, at[1]);
         touch(drawing, MotionEvent.ACTION_UP, at[0] + dp(16f) + 2f * percent, at[1]);
-        assertEquals(Arrays.asList("55/0", "60/0", "80/0", "70/0"), chosen);
+        assertEquals(Arrays.asList("55/0", "60/0", "120/0", "70/0"), chosen);
     }
 
     @Test
     public void theFarEndComesBackWhenAPullGoesBack() {
-        show(50, 17);
+        show(90, 17);
         float[] at = person();
         float percent = dp(dpPerPercent());
         touch(drawing, MotionEvent.ACTION_DOWN, at[0], at[1]);
         touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f) + 2f * percent, at[1]);
-        assertEquals("70/10", shown());
-        text(activity.getString(R.string.xr_depth_note_gives_way, 8));
+        assertEquals("110/10", shown());
+        text(activity.getString(R.string.xr_depth_note_gives_way, 12));
         touch(drawing, MotionEvent.ACTION_MOVE, at[0] + dp(16f), at[1]);
         touch(drawing, MotionEvent.ACTION_UP, at[0] + dp(16f), at[1]);
-        assertEquals("50/17", shown());
+        assertEquals("90/17", shown());
     }
 
     @Test
@@ -315,9 +327,9 @@ public class XrStereoDepthControlTest {
         less.performClick();
         assertEquals("49/0", shown());
         assertEquals(Arrays.asList("51/0", "default", "49/0"), chosen);
-        show(79, 0);
+        show(119, 0);
         more.performClick();
-        assertEquals("80/0", shown());
+        assertEquals("120/0", shown());
         assertFalse(more.isEnabled());
         less.performClick();
         assertTrue(more.isEnabled());

@@ -205,7 +205,7 @@ launch/resume. Every new connection still requires fresh host confirmation befor
 the scene from the side: mountains, trees and a person between the screen and the viewer. **In
 front of the screen** says how far the nearest things come out of the screen, **Behind the screen**
 how far the background lies behind it, both as the distance between the left and the right picture
-in percent of the picture's width. In front reaches 8.0, and both together are at most 8. Behind
+in percent of the picture's width. In front reaches 12.0, and both together are at most 12. Behind
 ends where the two pictures of the background would be further apart than the viewer's eyes
 (6.3 cm) on the headset's screen, and at 3.1 at most. A scene starts with 5.0 and 0; on a screen
 wider than 3.56 m In front starts with `5.0 * 3.56 / width`. `StereoDepth` owns these rules, which

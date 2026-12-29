@@ -116,7 +116,7 @@ public class StereoDepthSenderTest {
         scheduler.advance(StereoDepthSender.MIN_SEND_INTERVAL_MS - 1);
         assertEquals(2, sent.size());
         scheduler.advance(1);
-        assertEquals(Arrays.asList("50/0", "51/0", "80/0"), sent);
+        assertEquals(Arrays.asList("50/0", "51/0", "120/0"), sent);
 
         // Nothing further is pending once the newest value is with the host.
         scheduler.advance(10_000L);

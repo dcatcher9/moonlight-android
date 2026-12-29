@@ -275,7 +275,8 @@ public final class XrStereoDepthControl extends LinearLayout {
         private static final float RIGHT = 165f;
         private static final float HEIGHT = 274f;
         private static final float FLOOR = 198f;
-        private static final float FALL = 2.4f;
+        /** How far the floor falls towards the viewer for one percent. */
+        private static final float FALL = 192f / StereoDepth.TOTAL;
         private static final float GRIPS_APART = 42f;
         private static final float GRIP_RADIUS = 19f;
 
@@ -596,7 +597,7 @@ public final class XrStereoDepthControl extends LinearLayout {
         }
     }
 
-    private static final String[] TICKS = {"2", "4", "6", "8"};
+    private static final String[] TICKS = {"2", "4", "6", "8", "10", "12"};
 
     private static Path path(float... xy) {
         Path path = new Path();

@@ -29,8 +29,11 @@ public final class StereoDepth {
         HINT, STRONG, MOST, GIVES_WAY, BEHIND_EYES, BEHIND_MAXIMUM
     }
 
-    /** In front alone, and both ends together. */
-    public static final int TOTAL = 80;
+    /**
+     * In front alone, and both ends together. On a screen of the reference width the nearest things
+     * then stand at an eighth of its distance; closer than that no eyes follow.
+     */
+    public static final int TOTAL = 120;
     public static final int BEHIND_MAXIMUM = 31;
     /** Up to this width a scene starts with 5.0 % in front of the screen. */
     public static final int REFERENCE_WIDTH_CENTIMETRES = 356;
@@ -99,7 +102,9 @@ public final class StereoDepth {
             // A far end further apart than the viewer's eyes, 6.3 cm, would turn them outwards.
             behind = Math.min(BEHIND_MAXIMUM, 6300 / widthCentimetres);
             float strong = 6f * REFERENCE_WIDTH_CENTIMETRES / widthCentimetres;
-            strongPercent = strong < 7.95f ? Math.max(1f, Math.min(7.9f, strong)) : Float.NaN;
+            float most = TOTAL / 10f;
+            strongPercent = strong < most - 0.05f
+                    ? Math.max(1f, Math.min(most - 0.1f, strong)) : Float.NaN;
         }
 
         public int most(End end) {

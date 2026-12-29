@@ -57,6 +57,7 @@ int main(void) {
         {HOST_SBS_DEPTH_SOURCE_HOST_AI, 50, 0, {4, 0, 50, 0, 0, 0}},
         {HOST_SBS_DEPTH_SOURCE_HOST_AI, 63, 17, {4, 0, 63, 0, 17, 0}},
         {HOST_SBS_DEPTH_SOURCE_GAME, 80, 0, {4, 1, 80, 0, 0, 0}},
+        {HOST_SBS_DEPTH_SOURCE_HOST_AI, 120, 0, {4, 0, 120, 0, 0, 0}},
         {HOST_SBS_DEPTH_SOURCE_GAME, 49, 31, {4, 1, 49, 0, 31, 0}},
         {HOST_SBS_DEPTH_SOURCE_HOST_AI, 0, 0, {4, 0, 0, 0, 0, 0}},
     };
@@ -67,9 +68,9 @@ int main(void) {
 
     // Every request out of range is refused.
     int before = sends;
-    for (int front = 0; front <= 90; front++) {
+    for (int front = 0; front <= 130; front++) {
         for (int behind = 0; behind <= 40; behind++) {
-            const bool valid = behind <= 31 && front + behind <= 80;
+            const bool valid = behind <= 31 && front + behind <= 120;
             assert(LiSendHostSbsDepth(HOST_SBS_DEPTH_SOURCE_HOST_AI, front, behind) == (valid ? 1 : -1));
             before += valid;
         }
